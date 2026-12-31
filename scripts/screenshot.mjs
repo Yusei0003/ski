@@ -3,7 +3,7 @@
 // 撮影内容: [{ "name": "appi-base", "resort": "appi", "center": [経度, 緯度], "zoom": 16, "pitch": 60, "bearing": 0,
 //              "season": "winter", "width": 1280, "height": 800 }]
 //   "eye" / "look": [経度, 緯度, 高さ] … center などの代わりに、カメラの位置と見る点を指定 (高さは起伏の強調込みの標高 m)
-//   "lifts" / "peaks": true … リフト / 有名な山の立体表示を待つ, "ride": "ビスタ" / "run": "ハヤブサ" … その名前のリフトに乗車中 / コースを滑走中の画面 (camera: pov・chase など。無ければアプリの既定, wait: 乗ってからの秒数)
+//   "lifts" / "peaks": true … リフト / 有名な山の立体表示を待つ, "ride": "ビスタ" / "run": "ハヤブサ" … その名前のリフトに乗車中 / コースを滑走中 / "route": "やさしめ" (+ "area": "八方") … 頂上から麓までを滑走中の画面 (camera: pov・chase など。無ければアプリの既定, wait: 乗ってからの秒数)
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 
@@ -46,12 +46,17 @@ async function shoot(s) {
     console.log(`  リフト ${log.length} 本, 支柱 ${log.reduce((a, l) => a + l.n, 0)} 本`);
     console.log(`  高い支柱: ${log.sort((a, b) => b.max - a.max).slice(0, 12).map((l) => `${l.name} ${l.max}m (上限 ${l.over}/${l.n})`).join(', ')}`);
   }
-  if (s.ride || s.run) {
-    await page.evaluate((s) => [...document.querySelectorAll(s.ride ? '#lifts li' : '#runs li')].find((l) => l.textContent.includes(s.ride || s.run)).click(), s);
+  if (s.ride || s.run || s.route) {
+    if (s.route) await page.waitForFunction(() => current.routes, null, { timeout: 120000 });
+    await page.evaluate((s) => {
+      if (s.area) focusArea(current.areas.find((a) => a.name.includes(s.area)));
+      const list = s.ride ? '#lifts li' : s.route ? '#routes li' : '#runs li';
+      [...document.querySelectorAll(list)].find((l) => l.textContent.includes(s.ride || s.route || s.run)).click();
+    }, s);
     await page.waitForTimeout(8000);
     await idle(page, 60000);
     await page.evaluate(() => { speedInput.value = speedInput.max; });
-    await page.evaluate((s) => { if (s.camera) setCameraMode(s.camera); document.querySelector('.go').click(); }, s);
+    await page.evaluate((s) => { if (s.camera) setCameraMode(s.camera); if (!s.cardOnly) document.querySelector('.go').click(); }, s);
     await page.waitForTimeout((s.wait || 20) * 1000);
     await page.evaluate(() => tour?.kind === 'path' && !tour.paused && togglePause());
     await page.waitForTimeout(15000);
