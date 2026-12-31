@@ -1063,13 +1063,28 @@ $('trees-toggle').addEventListener('change', (e) => {
   map.triggerRepaint();
 });
 
-for (const resort of RESORTS.filter((r) => !r.draft)) {
-  const btn = document.createElement('button');
-  btn.className = 'resort-btn';
-  btn.dataset.id = resort.id;
-  btn.innerHTML = `${resort.name}<small>${resort.sub}</small>`;
-  btn.addEventListener('click', () => selectResort(resort));
-  $('resorts').appendChild(btn);
+// エリアの一覧は地方ごとにまとめる。画面が小さいときは、選んだら畳む
+const roomy = window.matchMedia('(min-width: 701px) and (min-height: 700px)');
+$('resort-picker').open = roomy.matches;
+const listed = RESORTS.filter((r) => !r.draft);
+for (const region of new Set(listed.map((r) => r.region))) {
+  const group = document.createElement('div');
+  group.className = 'resort-group';
+  const title = document.createElement('h3');
+  title.textContent = region;
+  group.appendChild(title);
+  for (const resort of listed.filter((r) => r.region === region)) {
+    const btn = document.createElement('button');
+    btn.className = 'resort-btn';
+    btn.dataset.id = resort.id;
+    btn.innerHTML = `${resort.name}<small>${resort.sub}</small>`;
+    btn.addEventListener('click', () => {
+      if (!roomy.matches) $('resort-picker').open = false;
+      selectResort(resort);
+    });
+    group.appendChild(btn);
+  }
+  $('resorts').appendChild(group);
 }
 
 function formatLength(m) {
@@ -1108,6 +1123,7 @@ async function selectResort(resort) {
   stopTour();
   const token = ++loadToken;
   document.querySelectorAll('.resort-btn').forEach((b) => b.classList.toggle('active', b.dataset.id === resort.id));
+  $('resort-current').textContent = resort.name;
   history.replaceState(null, '', '?resort=' + resort.id);
   setHighlight(null);
   hideInfo();

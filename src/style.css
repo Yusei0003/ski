@@ -65,7 +65,25 @@ section { margin-top: 10px; }
 h2 { font-size: 13px; margin: 6px 0; color: var(--muted); }
 h2 small { font-weight: normal; }
 
-#resorts { display: grid; grid-template-columns: 1fr; gap: 6px; }
+#resort-picker summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #c6d0dc;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  list-style: none;
+}
+#resort-picker summary::-webkit-details-marker { display: none; }
+#resort-current { font-weight: bold; font-size: 14px; }
+#resort-picker .change { color: var(--accent); font-size: 12px; white-space: nowrap; }
+#resort-picker .change::after { content: ' ▼'; font-size: 10px; }
+#resort-picker[open] .change::after { content: ' ▲'; }
+.resort-group { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.resort-group h3 { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--muted); }
 
 button {
   font: inherit;

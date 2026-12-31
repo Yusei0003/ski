@@ -1,6 +1,8 @@
 // 表示するエリア(スキー場群)の定義。
 // bbox は [南, 西, 北, 東]。OpenStreetMap からこの範囲のコース・リフト・スキー場の範囲を取得する。
 //
+// region は一覧の見出し (地方)。同じ地方のエリアは、ここに書いた順にまとめて並ぶ。
+//
 // areas はエリア内の個々のスキー場。
 //   match  … OpenStreetMap のスキー場範囲 (landuse=winter_sports) の名前と照合する正規表現
 //   center … OSM に範囲が無いときの代わりの位置 (おおよその座標)
@@ -23,8 +25,9 @@
 window.RESORTS = [
   {
     id: 'hakuba',
+    region: '甲信越',
     name: '白馬バレー',
-    sub: '長野県 / 白馬村・小谷村の7スキー場',
+    sub: '長野県 / 7スキー場',
     center: [137.835, 36.715],
     bbox: [36.64, 137.73, 36.82, 137.91], // 南は五竜まで
     buildings: true, // 建物を立体表示する (data/hakuba-buildings.js)
@@ -58,8 +61,9 @@ window.RESORTS = [
   },
   {
     id: 'niseko',
+    region: '北海道',
     name: 'ニセコ',
-    sub: '北海道 / ニセコユナイテッド・モイワ',
+    sub: '倶知安町・ニセコ町 / 5スキー場',
     center: [140.68, 42.87],
     bbox: [42.83, 140.6, 42.91, 140.74],
     buildings: true, // 建物を立体表示する (data/niseko-buildings.js)
@@ -114,8 +118,9 @@ window.RESORTS = [
   },
   {
     id: 'appi',
+    region: '東北',
     name: '安比高原',
-    sub: '岩手県八幡平市',
+    sub: '岩手県 / 八幡平市',
     center: [140.98, 39.95],
     bbox: [39.94, 140.92, 40.01, 141.05],
     buildings: true, // 建物を立体表示する (data/appi-buildings.js)
@@ -142,90 +147,121 @@ window.RESORTS = [
   },
   {
     id: 'rusutsu',
+    region: '北海道',
     draft: true,
     name: 'ルスツ',
-    sub: '北海道 / 留寿都村',
-    center: [140.91, 42.745],
-    bbox: [42.69, 140.84, 42.8, 140.99],
-    buildings: true,
-    areas: [{ name: 'ルスツリゾート', match: /ルスツ|rusutsu/i, center: [140.91, 42.745] }],
-    landmarks: [],
+    sub: '留寿都村',
+    center: [140.912, 42.733],
+    bbox: [42.685, 140.87, 42.775, 140.96],
+    buildings: true, // 建物を立体表示する (data/rusutsu-buildings.js)
+    areas: [{ name: 'ルスツリゾート', match: /ルスツ|rusutsu/i, center: [140.912, 42.733] }],
+    landmarks: [
+      { name: '羊蹄山', lngLat: [140.8114, 42.8267], elevation: 1898, mesh: { radius: 7000, fade: [350, 750] } },
+      { name: '尻別岳', lngLat: [140.9117, 42.772], elevation: 1107 },
+    ],
   },
   {
     id: 'hachimantai',
+    region: '東北',
     draft: true,
     name: '八幡平リゾート',
     sub: '岩手県 / 八幡平市',
-    center: [140.97, 39.9],
-    bbox: [39.86, 140.9, 39.94, 141.04],
-    buildings: true,
-    areas: [{ name: '八幡平リゾート', match: /八幡平|hachimantai|パノラマ|下倉/i, center: [140.97, 39.9] }],
-    landmarks: [],
+    center: [140.962, 39.888],
+    bbox: [39.86, 140.915, 39.915, 141.0],
+    buildings: true, // 建物を立体表示する (data/hachimantai-buildings.js)
+    areas: [{ name: '八幡平リゾート', match: /八幡平|hachimantai/i, center: [140.962, 39.888] }],
+    landmarks: [
+      { name: '岩手山', lngLat: [141.0011, 39.8522], elevation: 2038, drape: { radius: 8500, fade: [750, 1200] } },
+      { name: '八幡平', lngLat: [140.8542, 39.9578], elevation: 1613, mesh: { radius: 7500, fade: [900, 1200] } },
+    ],
   },
   {
     id: 'iwatekogen',
+    region: '東北',
     draft: true,
     name: '岩手高原',
     sub: '岩手県 / 雫石町',
-    center: [140.93, 39.8],
-    bbox: [39.75, 140.86, 39.85, 141.01],
-    buildings: true,
-    areas: [{ name: '岩手高原スノーパーク', match: /岩手高原|iwate/i, center: [140.93, 39.8] }],
-    landmarks: [],
+    center: [140.966, 39.823],
+    bbox: [39.8, 140.948, 39.845, 140.985], // 西どなりの網張温泉・雫石スキー場は入れない
+    buildings: true, // 建物を立体表示する (data/iwatekogen-buildings.js)
+    areas: [{ name: '岩手高原スノーパーク', match: /岩手高原|iwate/i, center: [140.966, 39.823] }],
+    landmarks: [
+      { name: '岩手山', lngLat: [141.0011, 39.8522], elevation: 2038, drape: { radius: 8500, fade: [750, 1200] } },
+    ],
   },
   {
     id: 'geto',
+    region: '東北',
     draft: true,
     name: '夏油高原',
     sub: '岩手県 / 北上市',
-    center: [140.92, 39.21],
-    bbox: [39.15, 140.84, 39.26, 141.0],
-    buildings: true,
-    areas: [{ name: '夏油高原スキー場', match: /夏油|geto/i, center: [140.92, 39.21] }],
-    landmarks: [],
+    center: [140.897, 39.238],
+    bbox: [39.22, 140.875, 39.255, 140.92],
+    buildings: true, // 建物を立体表示する (data/geto-buildings.js)
+    areas: [{ name: '夏油高原スキー場', match: /夏油|geto/i, center: [140.897, 39.238] }],
+    landmarks: [
+      { name: '焼石岳', lngLat: [140.8292, 39.1617], elevation: 1547, mesh: { radius: 4500, fade: [1000, 1250] } },
+    ],
   },
   {
     id: 'tazawako',
+    region: '東北',
     draft: true,
     name: '田沢湖',
     sub: '秋田県 / 仙北市',
-    center: [140.77, 39.76],
-    bbox: [39.71, 140.68, 39.82, 140.85],
-    buildings: true,
-    areas: [{ name: 'たざわ湖スキー場', match: /(たざわ|田沢)湖|tazawa/i, center: [140.77, 39.76] }],
-    landmarks: [],
+    center: [140.771, 39.762],
+    bbox: [39.745, 140.745, 39.78, 140.8],
+    buildings: true, // 建物を立体表示する (data/tazawako-buildings.js)
+    areas: [{ name: 'たざわ湖スキー場', match: /(たざわ|田沢)湖|tazawa/i, center: [140.771, 39.762] }],
+    landmarks: [
+      { name: '秋田駒ヶ岳', lngLat: [140.7994, 39.7611], elevation: 1637, drape: { radius: 5000, fade: [850, 1150] } },
+      { name: '田沢湖', lngLat: [140.662, 39.722], elevation: 249 },
+    ],
   },
   {
     id: 'zao',
+    region: '東北',
     draft: true,
     name: '蔵王温泉',
     sub: '山形県 / 山形市',
-    center: [140.41, 38.16],
-    bbox: [38.1, 140.34, 38.21, 140.48],
-    buildings: true,
-    areas: [{ name: '蔵王温泉スキー場', match: /蔵王|zao/i, center: [140.41, 38.16] }],
-    landmarks: [],
+    center: [140.408, 38.162],
+    bbox: [38.138, 140.37, 38.185, 140.437], // 蔵王ライザ・猿倉・みやぎ蔵王は入れない
+    buildings: true, // 建物を立体表示する (data/zao-buildings.js)
+    areas: [{ name: '蔵王温泉スキー場', match: /蔵王温泉|zao onsen/i, center: [140.408, 38.162] }],
+    landmarks: [
+      { name: '熊野岳', lngLat: [140.44, 38.1436], elevation: 1841, drape: { radius: 5500, fade: [900, 1300] } },
+      { name: '月山', lngLat: [140.0269, 38.5489], elevation: 1984, mesh: { radius: 8000, fade: [900, 1300] } },
+      { name: '大朝日岳', lngLat: [139.9222, 38.261], elevation: 1871, mesh: { radius: 6000, fade: [1100, 1500] } },
+    ],
   },
   {
     id: 'nekoma',
+    region: '東北',
     draft: true,
     name: 'ネコママウンテン',
-    sub: '福島県 / 磐梯町・北塩原村',
-    center: [140.03, 37.64],
-    bbox: [37.57, 139.95, 37.71, 140.11],
-    buildings: true,
-    areas: [{ name: 'ネコママウンテン', match: /ネコマ|猫魔|nekoma|アルツ|alts/i, center: [140.03, 37.64] }],
-    landmarks: [],
+    sub: '福島県 / 磐梯町',
+    center: [140.034, 37.607],
+    bbox: [37.57, 140.0, 37.64, 140.051], // 東どなりの猪苗代・裏磐梯などは入れない
+    buildings: true, // 建物を立体表示する (data/nekoma-buildings.js)
+    areas: [{ name: 'ネコママウンテン', match: /ネコマ|猫魔|nekoma|アルツ|alts/i, center: [140.034, 37.607] }],
+    landmarks: [
+      { name: '磐梯山', lngLat: [140.0722, 37.6011], elevation: 1816, drape: { radius: 4500, fade: [850, 1150] } },
+      { name: '飯豊山', lngLat: [139.7075, 37.855], elevation: 2105, mesh: { radius: 6000, fade: [1300, 1600] } },
+    ],
   },
   {
     id: 'nozawa',
+    region: '甲信越',
     draft: true,
     name: '野沢温泉',
     sub: '長野県 / 野沢温泉村',
-    center: [138.46, 36.92],
-    bbox: [36.87, 138.4, 36.98, 138.53],
-    buildings: true,
-    areas: [{ name: '野沢温泉スキー場', match: /野沢|nozawa/i, center: [138.46, 36.92] }],
-    landmarks: [],
+    center: [138.468, 36.917],
+    bbox: [36.885, 138.43, 36.95, 138.505],
+    buildings: true, // 建物を立体表示する (data/nozawa-buildings.js)
+    areas: [{ name: '野沢温泉スキー場', match: /野沢|nozawa/i, center: [138.468, 36.917] }],
+    landmarks: [
+      { name: '妙高山', lngLat: [138.1136, 36.8914], elevation: 2454, mesh: { radius: 5500, fade: [1200, 1600] } },
+      { name: '黒姫山', lngLat: [138.1272, 36.8136], elevation: 2053, mesh: { radius: 3500, fade: [1100, 1400] } },
+    ],
   },
 ];

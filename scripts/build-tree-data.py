@@ -37,6 +37,14 @@ SCENES = {
     'hakuba': '53/S/QA/2024/4/S2A_53SQA_20240414_0_L2A',
     'niseko': '54/T/VN/2019/4/S2B_54TVN_20190413_1_L2A',
     'appi': '54/T/VK/2019/4/S2A_54TVK_20190418_1_L2A',
+    'rusutsu': '54/T/VN/2019/4/S2B_54TVN_20190413_1_L2A',
+    'hachimantai': '54/T/VK/2019/4/S2A_54TVK_20190418_1_L2A',
+    'iwatekogen': '54/T/VK/2019/4/S2A_54TVK_20190418_1_L2A',
+    'geto': '54/S/VJ/2019/4/S2A_54SVJ_20190418_1_L2A',
+    'tazawako': '54/T/VK/2019/4/S2A_54TVK_20190418_1_L2A',
+    'zao': '54/S/VH/2019/4/S2B_54SVH_20190423_1_L2A',
+    'nekoma': '54/S/VG/2022/4/S2A_54SVG_20220412_0_L2A',
+    'nozawa': '54/S/TF/2024/4/S2A_54STF_20240414_0_L2A',
 }
 LEVELS = [0, 4, 6, 8.5, 11, 14, 17, 21]  # 木の高さ (m)
 MIN_HEIGHT = 3  # これより低いものは雪に埋まるやぶとみなす (m)
