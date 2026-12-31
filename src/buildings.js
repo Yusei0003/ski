@@ -814,6 +814,7 @@ const buildings3d = (() => {
 
   return {
     load,
+    elevations, // [経度, 緯度] の並び → 標高 (m) の並び。頂上から麓までの道のり探しでも使う
     // 地形の誇張を変えたとき (スライダーを動かしている間は作り直さない)
     refresh() {
       clearTimeout(refreshTimer);

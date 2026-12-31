@@ -158,7 +158,7 @@ button.active { background: var(--accent); color: #fff; border-color: var(--acce
 
 /* 最小化: 名前と進み具合だけ */
 #info.minimized { width: auto; max-width: 330px; padding: 8px 12px 8px; }
-#info.minimized > :not(.info-buttons):not(.info-head):not(.info-area):not(.info-progress) { display: none; }
+#info.minimized > :not(.info-buttons):not(.info-head):not(.info-area):not(.info-progress):not(#info-now) { display: none; }
 #info.minimized .info-head { cursor: pointer; padding-right: 64px; }
 #info.minimized .info-head h3 { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #info.minimized .info-area { margin-bottom: 2px; padding-right: 64px; }
@@ -195,6 +195,16 @@ body.free-look #info.minimized .info-progress { display: block; }
   font-weight: bold;
   padding: 9px;
 }
+/* カードが画面に収まらないときも、滑る・乗るボタンは下端に見えるようにする */
+#info .go { position: sticky; bottom: 0; z-index: 1; }
+#info .go-via { width: 100%; margin-top: 6px; padding: 8px; border-color: var(--accent); color: var(--accent); font-weight: bold; }
+/* 頂上から麓まで: いま滑っているコース / 通るコースの並び */
+#info-now { display: none; align-items: center; gap: 6px; font-size: 13px; margin-top: 4px; }
+body.free-look #info-now { display: flex; }
+#info-now i, .courses i { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.courses { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 3px 4px; font-size: 12px; }
+.courses li { display: flex; align-items: center; gap: 4px; }
+.courses li:not(:last-child)::after { content: '→'; color: var(--muted); }
 #info .note { font-size: 10px; color: var(--muted); margin: 8px 0 0; }
 
 .hover-popup .maplibregl-popup-content { padding: 5px 9px; font-size: 12px; }

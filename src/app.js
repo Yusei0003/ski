@@ -1044,6 +1044,7 @@ async function selectResort(resort) {
   map.getSource('ski').setData({ type: 'FeatureCollection', features: [] });
   $('lifts').innerHTML = '';
   $('runs').innerHTML = '';
+  $('routes').innerHTML = '';
   $('areas').innerHTML = '';
   for (const m of areaMarkers) m.remove();
   areaMarkers = [];
@@ -1109,7 +1110,8 @@ async function selectResort(resort) {
     });
   }
   areas.sort((a, b) => (a.name === 'その他') - (b.name === 'その他') || b.labelAt[1] - a.labelAt[1]);
-  current = { resort, features, runs, lifts, bounds, areas, area: null };
+  // routes: null は計算中。標高を読んでから loadRoutes で入れる
+  current = { resort, features, runs, lifts, bounds, areas, area: null, network: null, routes: null };
 
   map.getSource('ski').setData({ type: 'FeatureCollection', features });
   map.fitBounds(bounds, { padding: 60, pitch: 60, bearing: map.getBearing(), duration: 2500 });
@@ -1117,10 +1119,53 @@ async function selectResort(resort) {
   renderAreaLabels();
   renderAreaChips();
   renderItemLists();
+  loadRoutes(token);
   setStatus(
     `${resort.name}: スキー場 ${areas.filter((a) => a.name !== 'その他').length} か所 / コース ${runs.length} 本 / リフト ${lifts.length} 本 (データ: OpenStreetMap)` +
       (notice ? '\n' + notice : ''),
   );
+}
+
+// 「頂上から麓まで」: コースをつないだ道のりをスキー場ごとに用意する (routes.js)
+async function loadRoutes(token) {
+  const own = current;
+  try {
+    const network = await buildRunNetwork(own.features, buildings3d.elevations);
+    if (token !== loadToken) return;
+    own.network = network;
+    own.routes = own.areas.flatMap((a) =>
+      network.routesFor(a.name).map((r) => routeItem(r, `頂上から麓まで(${r.label})`, a.name)),
+    );
+  } catch (e) {
+    if (token !== loadToken) return;
+    console.warn('頂上から麓までの道のりを用意できませんでした', e);
+    own.routes = [];
+  }
+  renderRoutes();
+  // 計算中に開いていたコースのカードにも「頂上から麓まで」のボタンを出す
+  if (selected && !tour) renderInfo(selected);
+}
+
+function routeItem(route, name, area) {
+  // いちばん長く通る難易度を、一覧の色に使う
+  const share = difficultyShare(route.parts);
+  const main = (DIFFICULTY[share[0]?.difficulty] || UNKNOWN_DIFFICULTY).color;
+  return { kind: 'run', isRoute: true, area, name, difficulty: '', color: main, coords: route.coords, length: route.length, parts: route.parts, style: route.label, drop: route.top - route.bottom };
+}
+
+// 難易度ごとの距離を、長い順に
+function difficultyShare(parts) {
+  const total = new Map();
+  for (const p of parts) total.set(p.difficulty, (total.get(p.difficulty) || 0) + p.to - p.from);
+  return [...total].map(([difficulty, length]) => ({ difficulty, length })).sort((a, b) => b.length - a.length);
+}
+
+// 指定したコースを通って頂上から麓まで滑る道のり。コース単体とほとんど変わらなければ null
+function routeVia(run) {
+  if (run.viaRoute !== undefined || !current?.network) return run.viaRoute || null;
+  const route = current.network.routeThrough(run);
+  run.viaRoute = route && route.length > run.length * 1.15 + 100 ? routeItem(route, `頂上から麓まで(${run.name}経由)`, run.area) : null;
+  return run.viaRoute;
 }
 
 // ラベルはスキー場の範囲の中心 (無ければリフト・コースの範囲の中心) に置く
@@ -1201,7 +1246,23 @@ function focusArea(area) {
   if (area) setStatus(`${area.name}: コース ${area.runCount} 本 / リフト ${area.liftCount} 本`);
 }
 
+function renderRoutes() {
+  if (!current.routes) {
+    $('routes').innerHTML = '<li class="empty">コースのつながりを調べています…</li>';
+    return;
+  }
+  renderList(
+    $('routes'),
+    current.routes.filter((r) => !current.area || r.area === current.area.name),
+    (r) => ({ color: r.color, label: r.style, meta: `${formatLength(r.length)}・標高差 ${Math.round(r.drop)} m` }),
+    (r) => selectItem(r),
+    'つながる道のりが見つかりませんでした',
+    !current.area,
+  );
+}
+
 function renderItemLists() {
+  renderRoutes();
   const inArea = (item) => !current.area || item.area === current.area.name;
   const order = new Map(current.areas.map((a, i) => [a.name, i]));
   const sortByArea = (items) =>
@@ -1295,12 +1356,14 @@ function escapeHtml(text) {
 
 // 経路を 20m 間隔で標高サンプリングし、向きを揃えて斜度などを計算する。
 // 地形タイルが読み込まれている必要があるので、経路を画面に収めて idle を待ってから呼ぶ。
-function analyzePath(item) {
-  const exag = Number(exagInput.value);
+// heightAt([経度, 緯度]) → 標高 m (無ければ null) を渡すと、地図の地形の代わりにそれを使う。
+function analyzePath(item, heightAt = null) {
+  const exag = heightAt ? 1 : Number(exagInput.value);
+  const elevation = heightAt || ((p) => elevationAt(p, null));
   const direction = item.kind === 'lift' ? 'up' : 'down';
   let coords = item.coords;
-  const first = elevationAt(coords[0], null);
-  const last = elevationAt(coords.at(-1), null);
+  const first = elevation(coords[0]);
+  const last = elevation(coords.at(-1));
   if (first == null || last == null) return null;
   if ((direction === 'down' && first < last) || (direction === 'up' && first > last)) coords = coords.slice().reverse();
 
@@ -1310,7 +1373,7 @@ function analyzePath(item) {
   let prev = first / exag;
   for (let i = 0; i < n; i++) {
     const d = (path.total * i) / (n - 1);
-    const e = elevationAt(path.at(d), null);
+    const e = elevation(path.at(d));
     const h = e == null ? prev : e / exag;
     profile.push({ d, h });
     prev = h;
@@ -1355,6 +1418,12 @@ function describe(item, a) {
     const minutes = Number(item.duration) || Math.max(1, Math.round(item.length / (LIFT_SPEED[item.liftType] || 2.5) / 60));
     return `全長${len}・標高差約${drop}mを上る${type}。乗車時間は約${minutes}分${item.duration ? '' : '(目安)'}。`;
   }
+  if (item.isRoute) {
+    const share = difficultyShare(item.parts)
+      .filter((d) => d.length >= 50)
+      .map((d) => `${(DIFFICULTY[d.difficulty] || UNKNOWN_DIFFICULTY).label} ${formatLength(d.length)}`);
+    return `${courseNames(item.parts).length > 1 ? 'コースをつないで' : ''}全長${len}・標高差約${drop}mを一気に滑ります。内訳は${share.join('・')}。`;
+  }
   const level = {
     novice: '初心者向け',
     easy: '初級者向け',
@@ -1380,6 +1449,18 @@ function describe(item, a) {
   if (item.grooming === 'backcountry' || item.grooming === 'no') parts.push('圧雪されていない非圧雪コースです。');
   if (item.lit === 'yes') parts.push('ナイター営業の対象です。');
   return parts.join('');
+}
+
+const partName = (part) => part.name || '名前のないコース';
+
+// 通るコースの名前を順に (同じ名前が続くところはまとめ、ごく短い区間は省く)
+function courseNames(parts) {
+  const names = [];
+  for (const p of parts) {
+    if (p.to - p.from < 60 && parts.length > 1) continue;
+    if (names.at(-1)?.name !== partName(p)) names.push({ name: partName(p), color: (DIFFICULTY[p.difficulty] || UNKNOWN_DIFFICULTY).color });
+  }
+  return names;
 }
 
 function profileSvg(a, color) {
@@ -1416,6 +1497,17 @@ function updateProfileMarker(item, d) {
   // 最小化中に見える進み具合のバー
   const bar = document.getElementById('info-progress-bar');
   if (bar) bar.style.width = `${Math.min(100, (d / a.total) * 100).toFixed(1)}%`;
+  // いま滑っているコースの名前
+  const now = document.getElementById('info-now');
+  const part = item.parts?.find((p) => d < p.to) || item.parts?.at(-1);
+  if (now && part) {
+    const diff = DIFFICULTY[part.difficulty] || UNKNOWN_DIFFICULTY;
+    const text = `${partName(part)}(${diff.label})`;
+    if (now.lastChild.textContent !== text) {
+      now.firstChild.style.background = diff.color;
+      now.lastChild.textContent = text;
+    }
+  }
 }
 
 // 詳細カードの最小化 (名前と進み具合だけ表示)
@@ -1434,7 +1526,9 @@ function renderInfo(item) {
   const a = item.analysis;
   const isLift = item.kind === 'lift';
   const diff = DIFFICULTY[item.difficulty] || UNKNOWN_DIFFICULTY;
-  const badge = isLift
+  const badge = item.isRoute
+    ? '<span class="badge" style="background:#1565c0">🏔 ロング</span>'
+    : isLift
     ? `<span class="badge" style="background:#ffd400;color:#222">${escapeHtml(LIFT_TYPES[item.liftType] || 'リフト')}</span>`
     : `<span class="badge" style="background:${diff.color}">${diff.label}</span>`;
 
@@ -1448,6 +1542,7 @@ function renderInfo(item) {
       stats.push(['平均斜度', `約${Math.round(a.avgSlope)}°`]);
     }
   }
+  const via = !isLift && !item.isRoute && routeVia(item);
   if (isLift && item.occupancy) stats.push(['定員', `${item.occupancy}人乗り`]);
   if (!isLift && GROOMING[item.grooming]) stats.push(['整備', GROOMING[item.grooming]]);
   if (!isLift && item.lit === 'yes') stats.push(['ナイター', 'あり']);
@@ -1459,12 +1554,15 @@ function renderInfo(item) {
     </div>
     <div class="info-area">${escapeHtml(item.area || '')}</div>
     <div class="info-head">${badge}<h3>${escapeHtml(item.name)}</h3></div>
+    ${item.isRoute ? '<div id="info-now"><i></i><span></span></div>' : ''}
     ${item.nameEn ? `<div class="name-en">${escapeHtml(item.nameEn)}</div>` : ''}
     <p class="desc">${a ? escapeHtml(describe(item, a)) : item.analyzed ? '標高データを取得できませんでした。' : '地形データを読み込み中…'}</p>
     ${item.description ? `<p class="osm-desc">${escapeHtml(item.description)}</p>` : ''}
+    ${item.isRoute ? `<ol class="courses">${courseNames(item.parts).map((c) => `<li><i style="background:${c.color}"></i>${escapeHtml(c.name)}</li>`).join('')}</ol>` : ''}
     <dl class="stats">${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl>
     ${a ? profileSvg(a, isLift ? '#d4a800' : diff.color === '#111111' ? '#333' : diff.color) : ''}
-    <button class="go">${isLift ? '🚡 乗ってみる' : '⛷ このコースを滑る'}</button>
+    <button class="go">${isLift ? '🚡 乗ってみる' : item.isRoute ? '⛷ 頂上から滑る' : '⛷ このコースを滑る'}</button>
+    ${via ? `<button class="go-via">🏔 頂上から麓まで滑る(このコース経由・${formatLength(via.length)})</button>` : ''}
     <p class="note">標高・斜度は国土地理院の標高データ(約10mメッシュ)からの推定値。コース情報は OpenStreetMap。</p>
     <div class="info-progress"><div id="info-progress-bar"></div></div>`;
   info.hidden = false;
@@ -1479,6 +1577,7 @@ function renderInfo(item) {
     hideInfo();
   });
   info.querySelector('.go').addEventListener('click', () => startPathTour(item));
+  info.querySelector('.go-via')?.addEventListener('click', () => startPathTour(via));
 }
 
 function hideInfo() {
@@ -1511,6 +1610,17 @@ async function ensureAnalysis(item) {
     duration: 1500,
     maxZoom: 15.5,
   });
+  // 頂上から麓までは長く、引いた地図の粗い地形では標高がずれるので、元の標高データから計算する
+  if (item.isRoute && !item.analysis) {
+    const key = (p) => p.join();
+    const path = makePathSampler(item.coords);
+    const n = Math.max(2, Math.min(400, Math.ceil(path.total / 20) + 1)); // analyzePath と同じ間隔
+    const points = [item.coords[0], item.coords.at(-1)];
+    for (let i = 0; i < n; i++) points.push(path.at((path.total * i) / (n - 1)));
+    const heights = await buildings3d.elevations(points);
+    const table = new Map(points.map((p, i) => [key(p), heights[i]]));
+    item.analysis = analyzePath(item, (p) => table.get(key(p)) ?? null);
+  }
   // 通信が遅いと地形の読み込みが間に合わないので、数回待ち直す
   for (let attempt = 0; attempt < 4 && !item.analysis; attempt++) {
     await waitForIdle(attempt === 0 ? 6000 : 5000);
@@ -1586,7 +1696,7 @@ async function startPathTour(item) {
   const coords = analysis ? analysis.coords : item.coords;
 
   const path = makePathSampler(coords);
-  const baseSpeed = isLift ? 12 : 18; // [m/s] 実際より速め
+  const baseSpeed = isLift ? 12 : item.isRoute ? 26 : 18; // [m/s] 実際より速め (頂上から麓までは長いのでさらに速く)
   tour.kind = 'path';
   tour.isLift = isLift;
   tour.paused = false;
