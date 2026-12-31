@@ -10,22 +10,25 @@ const atmosphere = (() => {
   // 地理院の航空写真は雪の無い時期のものなので、冬は写真を白っぽく加工し、
   // 雪面の陰影と圧雪ゲレンデの白い帯を重ねて雪景色を表現する。
   const PHOTO = {
-    winter: { 'raster-saturation': -0.85, 'raster-brightness-min': 0.5, 'raster-brightness-max': 1, 'raster-contrast': 0.1 },
-    summer: { 'raster-saturation': 0, 'raster-brightness-min': 0, 'raster-brightness-max': 1, 'raster-contrast': 0 },
+    winter: { 'raster-saturation': -0.85, 'raster-brightness-min': 0.5, 'raster-brightness-max': 1, 'raster-contrast': 0.1, 'raster-opacity': 1 },
+    // 朝夕の雪。写真の灰色に日ざしのオレンジが重なると茶色く濁るので、写真を薄くして、下に敷いた雪の色 (snow) を透かす
+    lowSun: { 'raster-saturation': -1, 'raster-brightness-min': 0.62, 'raster-brightness-max': 1, 'raster-contrast': 0.12, 'raster-opacity': 0.62 },
+    summer: { 'raster-saturation': 0, 'raster-brightness-min': 0, 'raster-brightness-max': 1, 'raster-contrast': 0, 'raster-opacity': 1 },
   };
   const SKY_BLEND = {
     winter: { 'sky-horizon-blend': 0.7, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.6 },
     summer: { 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.75 },
   };
 
-  // sun: [方位 (北 = 0, 東 = 90), 高さ] 度 / light: 日なたの色 / shade: 日かげの色 / tint: 画面全体に掛ける色 / gray: くもりのときの明るさ
+  // sun: [方位 (北 = 0, 東 = 90), 高さ] 度 / light: 日なたの色 / shade: 日かげの色 / snow: 雪の地の色 / tint: 画面全体に掛ける色 / gray: くもりのときの明るさ
   const TIMES = {
     morning: {
       sun: { winter: [128, 13], summer: [95, 20] },
       sky: { winter: ['#86aeda', '#ffd9c0', '#f7e7de'], summer: ['#86b4e0', '#ffe2c4', '#f3e8dc'] },
       light: '#ffdcc0',
       shade: '#6680b8',
-      tint: [1, 0.975, 0.955],
+      snow: '#dfe2f3',
+      tint: { winter: [1, 0.98, 0.965], summer: [1, 0.975, 0.955] },
       gray: 0.94,
     },
     noon: {
@@ -33,7 +36,8 @@ const atmosphere = (() => {
       sky: { winter: ['#9fbfdf', '#e9eff5', '#f1f4f7'], summer: ['#7fb4e6', '#dcebf7', '#eaf2f9'] },
       light: '#ffffff',
       shade: '#5a7ca6',
-      tint: [1, 1, 1],
+      snow: '#f4f7fa',
+      tint: { winter: [1, 1, 1], summer: [1, 1, 1] },
       gray: 1,
     },
     evening: {
@@ -41,7 +45,8 @@ const atmosphere = (() => {
       sky: { winter: ['#5f86c6', '#ffbd8c', '#ecd6cc'], summer: ['#6b97d0', '#ffc28c', '#ecd6c4'] },
       light: '#ffc194',
       shade: '#4c61a0',
-      tint: [1, 0.93, 0.88],
+      snow: '#dbd6f1',
+      tint: { winter: [1, 0.945, 0.925], summer: [1, 0.93, 0.88] },
       gray: 0.82,
     },
   };
@@ -71,7 +76,8 @@ const atmosphere = (() => {
       time,
       weather,
       winter,
-      photo: PHOTO[season],
+      photo: PHOTO[winter && lowSun ? 'lowSun' : season],
+      ground: lowSun ? t.snow : TIMES.noon.snow, // 写真の下に敷く色
       sky: {
         'sky-color': toHex(sky),
         'horizon-color': toHex(horizon),
@@ -83,16 +89,16 @@ const atmosphere = (() => {
       snowShade: {
         'hillshade-illumination-anchor': lowSun ? 'map' : 'viewport',
         'hillshade-illumination-direction': lowSun ? azimuth : 315,
-        'hillshade-shadow-color': lowSun ? t.shade : '#5a7ca6',
-        'hillshade-highlight-color': lowSun ? toHex(mix(parse(t.light), [1, 1, 1], 0.45)) : '#ffffff',
-        'hillshade-accent-color': lowSun ? toHex(mix(parse(t.shade), [1, 1, 1], 0.45)) : '#9db8d6',
+        'hillshade-shadow-color': lowSun ? toHex(mix(parse(t.shade), [1, 1, 1], 0.22)) : '#5a7ca6',
+        'hillshade-highlight-color': lowSun ? toHex(mix(parse(t.light), [1, 1, 1], 0.7)) : '#ffffff',
+        'hillshade-accent-color': lowSun ? toHex(mix(parse(t.shade), [1, 1, 1], 0.62)) : '#9db8d6',
         'hillshade-exaggeration': weather === 'clear' ? (lowSun ? 0.55 : 0.45) : 0.3,
       },
       // 朝夕だけ、ゲレンデの白い帯の上にも日なたと日かげを付ける
       sunShade: lowSun && {
         'hillshade-illumination-direction': azimuth,
-        'hillshade-shadow-color': `${t.shade}8c`,
-        'hillshade-highlight-color': `${t.light}66`,
+        'hillshade-shadow-color': `${t.shade}${winter ? '98' : '8c'}`,
+        'hillshade-highlight-color': `${t.light}${winter ? '55' : '66'}`,
         'hillshade-accent-color': `${t.shade}22`,
       },
       sun: {
@@ -105,7 +111,7 @@ const atmosphere = (() => {
         low: lowSun,
       },
       ambient: { sky: toHex(mix(parse('#dfe8f5'), sky, lowSun ? 0.35 : 0)), power: 1.5 + 1.1 * (1 - w.sun) },
-      tint: mix(t.tint, [0.95 * t.gray, 0.965 * t.gray, 0.985 * t.gray], w.gray),
+      tint: mix(t.tint[season], [0.95 * t.gray, 0.965 * t.gray, 0.985 * t.gray], w.gray),
       haze: mix(horizon, fog, 0.8),
       shade: parse(t.shade),
       shadow: weather === 'clear' ? 1 : 0, // 木の影の濃さ

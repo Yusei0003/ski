@@ -741,6 +741,7 @@ function applyLook(changes = {}) {
   Object.assign(scenery, changes);
   const look = atmosphere.describe(scenery);
   const paint = (layer, props) => Object.entries(props).forEach(([name, value]) => map.setPaintProperty(layer, name, value));
+  paint('background', { 'background-color': look.ground });
   paint('photo', look.photo);
   for (const id of ['snow-shade', 'run-areas-snow', 'runs-snow']) map.setLayoutProperty(id, 'visibility', look.winter ? 'visible' : 'none');
   paint('snow-shade', look.snowShade);
