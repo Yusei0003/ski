@@ -456,6 +456,7 @@ body.hide-area-labels .area-label { display: none; }
   section { margin-top: 6px; }
   .list { max-height: 120px; }
   .resort-btn small { display: none; }
+  #resort-picker button, .row button { padding: 6px 4px; }
 
   #info {
     top: 6px;

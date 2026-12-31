@@ -213,13 +213,20 @@ function makePathSampler(coords) {
 
 const buildQuery = window.buildOsmQuery; // osm-query.js
 
+// 名前の先頭の数字 (「5 温泉第１ペア」。コースマップ上の番号) と、名前の代わりの「*」を消す
+function withCleanNames(el) {
+  if (!el.tags?.aerialway && !el.tags?.['piste:type']) return el;
+  const clean = ([key, value]) => [key, key.startsWith('name') ? value.replace(/^\d+ (?=\D)|^\*$/, '') : value];
+  return { ...el, tags: Object.fromEntries(Object.entries(el.tags).map(clean)) };
+}
+
 // 今は動いていないリフトを除き、架け替えられたリフトの名前などを直す (resorts.js の closedLifts / renewedLifts)。
 // コースの線のつなぎ替え (courseFixes) もここで行う。
 // 一覧・地図の線・立体のワイヤーや乗り場の名前がすべて同じ結果になるよう、データを読んだ直後にここを通す。
 function withCorrections(id, osm) {
   const { closedLifts = {}, renewedLifts = {} } = window.RESORTS.find((r) => r.id === id) || {};
   const elements = [];
-  for (const el of osm.elements) {
+  for (const el of osm.elements.map(withCleanNames)) {
     const tags = el.tags || {};
     if (el.type !== 'way' || !tags.aerialway) {
       elements.push(el);
@@ -1063,10 +1070,9 @@ $('trees-toggle').addEventListener('change', (e) => {
   map.triggerRepaint();
 });
 
-// エリアの一覧は地方ごとにまとめる。画面が小さいときは、選んだら畳む
-const roomy = window.matchMedia('(min-width: 701px) and (min-height: 700px)');
-$('resort-picker').open = roomy.matches;
-const listed = RESORTS.filter((r) => !r.draft);
+// エリアの一覧は地方ごとにまとめ、北から並べる。長いので、エリアを選んだら畳む
+$('resort-picker').open = !new URLSearchParams(location.search).has('resort');
+const listed = RESORTS.filter((r) => !r.draft).sort((a, b) => b.center[1] - a.center[1]);
 for (const region of new Set(listed.map((r) => r.region))) {
   const group = document.createElement('div');
   group.className = 'resort-group';
@@ -1079,7 +1085,7 @@ for (const region of new Set(listed.map((r) => r.region))) {
     btn.dataset.id = resort.id;
     btn.innerHTML = `${resort.name}<small>${resort.sub}</small>`;
     btn.addEventListener('click', () => {
-      if (!roomy.matches) $('resort-picker').open = false;
+      $('resort-picker').open = false;
       selectResort(resort);
     });
     group.appendChild(btn);
@@ -1698,8 +1704,8 @@ async function ensureAnalysis(item) {
     duration: 1500,
     maxZoom: 15.5,
   });
-  // 頂上から麓までは長く、引いた地図の粗い地形では標高がずれるので、元の標高データから計算する
-  if (item.isRoute && !item.analysis) {
+  // 画面の地形は、引いているときや読み込みの途中では粗くて標高がずれるので、元の標高データから計算する
+  if (!item.analysis) {
     const key = (p) => p.join();
     const path = makePathSampler(item.coords);
     const n = Math.max(2, Math.min(400, Math.ceil(path.total / 20) + 1)); // analyzePath と同じ間隔
@@ -1709,7 +1715,7 @@ async function ensureAnalysis(item) {
     const table = new Map(points.map((p, i) => [key(p), heights[i]]));
     item.analysis = analyzePath(item, (p) => table.get(key(p)) ?? null);
   }
-  // 通信が遅いと地形の読み込みが間に合わないので、数回待ち直す
+  // 標高データが読めなかったときは、画面の地形から計算する (読み込みが間に合わないことがあるので、数回待ち直す)
   for (let attempt = 0; attempt < 4 && !item.analysis; attempt++) {
     await waitForIdle(attempt === 0 ? 6000 : 5000);
     item.analysis = analyzePath(item);

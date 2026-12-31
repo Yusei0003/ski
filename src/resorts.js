@@ -15,7 +15,7 @@
 // closedLifts  … (任意) 今は動いていないリフト。アプリのどこにも出さない。{ OSM の way の ID: 理由 }
 //   雪不足・時間外・営業期間外で止まっているだけのものは入れない。
 //   OSM で disused=yes / abandoned=yes になっているリフトは、ここに書かなくても出ない。
-// renewedLifts … (任意) 架け替えられたが OSM が古い名前のままのリフト。{ ID: 上書きするタグ (null で消す) }
+// renewedLifts … (任意) 架け替えられた、または OSM の名前が違う・無いリフト。{ ID: 上書きするタグ (null で消す) }
 // courseFixes … (任意) OSM の線の引き方が実際の滑り方と違うコースの直し。{ コースの way の ID: { turn, finish } }
 //   turn   … この ID の線と交わる所で、そちらへ曲がって最後まで進む (元の線の残りは、名前のない別のコースにする)
 //   finish … 滑るときは、続けてこの ID のコースに合流して終わりまで進む
@@ -63,7 +63,7 @@ window.RESORTS = [
     id: 'niseko',
     region: '北海道',
     name: 'ニセコ',
-    sub: '倶知安町・ニセコ町 / 5スキー場',
+    sub: '北海道 / 5スキー場',
     center: [140.68, 42.87],
     bbox: [42.83, 140.6, 42.91, 140.74],
     buildings: true, // 建物を立体表示する (data/niseko-buildings.js)
@@ -150,7 +150,7 @@ window.RESORTS = [
     region: '北海道',
     draft: true,
     name: 'ルスツ',
-    sub: '留寿都村',
+    sub: '北海道 / 留寿都村',
     center: [140.912, 42.733],
     bbox: [42.685, 140.87, 42.775, 140.96],
     buildings: true, // 建物を立体表示する (data/rusutsu-buildings.js)
@@ -169,7 +169,10 @@ window.RESORTS = [
     center: [140.962, 39.888],
     bbox: [39.86, 140.915, 39.915, 141.0],
     buildings: true, // 建物を立体表示する (data/hachimantai-buildings.js)
-    areas: [{ name: '八幡平リゾート', match: /八幡平|hachimantai/i, center: [140.962, 39.888] }],
+    areas: [
+      { name: 'パノラマスキー場', match: /パノラマ|panorama/i, center: [140.978, 39.885] },
+      { name: '下倉スキー場', match: /下倉|shimokura|^八幡平リゾート$/i, center: [140.945, 39.897] }, // OSM では「八幡平リゾート」
+    ],
     landmarks: [
       { name: '岩手山', lngLat: [141.0011, 39.8522], elevation: 2038, drape: { radius: 8500, fade: [750, 1200] } },
       { name: '八幡平', lngLat: [140.8542, 39.9578], elevation: 1613, mesh: { radius: 7500, fade: [900, 1200] } },
