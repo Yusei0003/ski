@@ -772,7 +772,7 @@ const buildings3d = (() => {
     animateTimer ||= setTimeout(() => {
       animateTimer = 0;
       map.triggerRepaint();
-    }, 33);
+    }, map.areTilesLoaded() ? 33 : 300); // 地図の読み込み中は、そちらを優先する
   }
 
   function ensureLayer() {
