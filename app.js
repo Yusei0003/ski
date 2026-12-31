@@ -92,6 +92,42 @@ async function loadGsiDem(params, abortController) {
 maplibregl.addProtocol('gsidem', loadGsiDem);
 
 // ---------------------------------------------------------------------------
+// 国土地理院 シームレス空中写真。縮尺の小さいタイル (z13 以下) は別の衛星画像で、森が青緑色に写っている。
+// そのままだと遠くの山だけ色が変わるので、近くの航空写真の緑に寄せる
+// ---------------------------------------------------------------------------
+
+const FAR_PHOTO_MAX_ZOOM = 13;
+
+// 写真1枚 (RGBA) の青緑を緑に直す。白・灰色・茶色の所は変わらない
+function correctFarPhoto(px) {
+  for (let i = 0; i < px.length; i += 4) {
+    const teal = Math.min(px[i + 1], px[i + 2]) - px[i];
+    if (teal <= 0) continue;
+    px[i] += teal * 0.7;
+    px[i + 2] -= teal * 0.5;
+  }
+}
+
+async function fetchPhotoTile(z, x, y, signal) {
+  const res = await fetch(GSI_PHOTO_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y), { signal });
+  if (!res.ok) throw Object.assign(new Error(`photo tile ${res.status}`), { status: res.status });
+  if (z > FAR_PHOTO_MAX_ZOOM) return { data: await res.arrayBuffer() };
+  const bitmap = await createImageBitmap(await res.blob());
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bitmap, 0, 0);
+  const img = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+  correctFarPhoto(img.data);
+  ctx.putImageData(img, 0, 0);
+  return { data: await createImageBitmap(canvas), pixels: img.data };
+}
+
+maplibregl.addProtocol('gsiphoto', async (params, abortController) => {
+  const [z, x, y] = params.url.replace('gsiphoto://', '').split('/').map(Number);
+  return { data: (await fetchPhotoTile(z, x, y, abortController.signal)).data };
+});
+
+// ---------------------------------------------------------------------------
 // 地理計算
 // ---------------------------------------------------------------------------
 
@@ -609,7 +645,7 @@ const map = new maplibregl.Map({
     sources: {
       photo: {
         type: 'raster',
-        tiles: [GSI_PHOTO_URL],
+        tiles: ['gsiphoto://{z}/{x}/{y}'],
         tileSize: 256,
         maxzoom: 18,
         attribution: GSI_ATTRIBUTION,

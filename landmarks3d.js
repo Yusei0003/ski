@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 const landmarks3d = (() => {
-  const TILE_ZOOM = 13;
+  const TILE_ZOOM = 13; // fetchPhotoTile が画素を返すのは z13 まで
   const GRID = 4; // 何画素ごとに頂点を置くか (約60m)
   const N = 2 ** TILE_ZOOM * 256; // 世界の幅 (画素)
 
@@ -24,18 +24,12 @@ const landmarks3d = (() => {
     return [m.x * N, m.y * N];
   };
 
-  async function photoTile(x, y) {
-    try {
-      const res = await fetch(GSI_PHOTO_URL.replace('{z}', TILE_ZOOM).replace('{x}', x).replace('{y}', y));
-      if (!res.ok) return null;
-      const bitmap = await createImageBitmap(await res.blob());
-      const ctx = new OffscreenCanvas(256, 256).getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(bitmap, 0, 0, 256, 256);
-      return ctx.getImageData(0, 0, 256, 256).data;
-    } catch {
-      return null;
-    }
-  }
+  // 色を直した 256×256 の写真 (RGBA)。読めなければ null
+  const photoTile = (x, y) =>
+    fetchPhotoTile(TILE_ZOOM, x, y).then(
+      (t) => t.pixels,
+      () => null,
+    );
 
   // 山の範囲の標高と航空写真を読み込む。demTile(x, y, z) は 256×256 の標高 (m) を返す
   async function prepare(resort, demTile) {
