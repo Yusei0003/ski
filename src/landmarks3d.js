@@ -106,11 +106,14 @@ const landmarks3d = (() => {
   }
 
   // 画素ごとの傾き (高さ/距離) と光の当たり方 (0〜1)
-  function shader(d) {
+  // 昼は山ひだがよく見える向きから、朝夕は実際の太陽の向きから照らす
+  function shader(d, sun) {
     const { w, h, height } = d;
-    const lx = Math.cos(d.azimuth) * 0.77;
-    const ly = Math.sin(d.azimuth) * 0.77;
-    const lz = 0.64; // 光の高さ (約40度)
+    const azimuth = sun.low ? ((sun.azimuth - 90) * Math.PI) / 180 : d.azimuth; // 画像の座標 (右 = 0, 下 = 90 度)
+    const lz = sun.low ? 0.38 : 0.64; // 光の高さ (約22度 / 約40度)
+    const flat = Math.sqrt(1 - lz * lz);
+    const lx = Math.cos(azimuth) * flat;
+    const ly = Math.sin(azimuth) * flat;
     return (x, y) => {
       const xa = Math.max(0, x - 1);
       const xb = Math.min(w - 1, x + 1);
@@ -126,10 +129,12 @@ const landmarks3d = (() => {
   const rockAt = (slope) => smooth(0.95, 1.7, slope) * 0.45; // 雪の付かない急な岩場
 
   // 航空写真に陰影と雪を付けた画像 (RGBA)
-  function paint(d, winter) {
+  function paint(d, look) {
+    const { winter } = look;
+    const warm = look.sun.low ? [1, 0.9, 0.82] : [1, 1, 1]; // 朝日・夕日の当たる面の色
     const { w, h, photo, alpha } = d;
     const out = new Uint8Array(w * h * 4);
-    const shade = shader(d);
+    const shade = shader(d, look.sun);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
@@ -145,8 +150,8 @@ const landmarks3d = (() => {
           const v = (forest * (1 - snow) + 250 * snow) * (1 - rock) + 120 * rock;
           const t = smooth(0.1, 0.85, light); // 日なたは白く、日かげは青く
           r = v * (0.58 + 0.42 * t);
-          g = v * (0.68 + 0.32 * t);
-          b = Math.min(255, v * (0.85 + 0.17 * t));
+          g = v * (0.68 + (warm[1] - 0.68) * t);
+          b = Math.min(255, v * (0.85 + (warm[2] - 0.83) * t));
         } else {
           const t = 0.6 + 0.65 * light;
           r = Math.min(255, r * t);
@@ -162,7 +167,7 @@ const landmarks3d = (() => {
     return out;
   }
 
-  function build(THREE, d, origin, winter) {
+  function build(THREE, d, origin, look) {
     const base = maplibregl.MercatorCoordinate.fromLngLat(origin);
     const unit = base.meterInMercatorCoordinateUnits();
     const cols = Math.floor((d.w - 1) / GRID) + 1;
@@ -194,7 +199,7 @@ const landmarks3d = (() => {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(index);
-    const texture = new THREE.DataTexture(paint(d, winter), d.w, d.h, THREE.RGBAFormat);
+    const texture = new THREE.DataTexture(paint(d, look), d.w, d.h, THREE.RGBAFormat);
     texture.magFilter = THREE.LinearFilter;
     texture.minFilter = THREE.LinearMipmapLinearFilter;
     texture.generateMipmaps = true;
@@ -207,7 +212,7 @@ const landmarks3d = (() => {
         map: { value: texture },
         exag: { value: 1 },
         eye: { value: new THREE.Vector3() },
-        haze: { value: new THREE.Color().setRGB(...(winter ? [0.86, 0.91, 0.96] : [0.8, 0.88, 0.95])) },
+        haze: { value: new THREE.Color().setRGB(...(look.time !== 'noon' || look.weather !== 'clear' ? look.haze : look.winter ? [0.86, 0.91, 0.96] : [0.8, 0.88, 0.95])) },
       },
       vertexShader: `
         uniform float exag;
@@ -261,10 +266,11 @@ const landmarks3d = (() => {
   // ------------------------------------------------------------------ コースのある山 (drape)
   // スキー場のある山に立体を重ねるとコースの線が隠れるので、地図の写真とコースの間に、雪と陰影だけの半透明の絵を敷く
 
-  function paintDrape(d, winter) {
+  function paintDrape(d, look) {
+    const { winter } = look;
     const { w, h, alpha } = d;
     const img = new ImageData(w, h);
-    const shade = shader(d);
+    const shade = shader(d, look.sun);
     const dark = winter ? [78, 112, 160] : [10, 25, 35];
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -294,12 +300,12 @@ const landmarks3d = (() => {
     drapeIds = [];
   }
 
-  async function showDrapes(drapes, winter) {
+  async function showDrapes(drapes, look) {
     clearDrapes();
     const my = drapeToken;
     for (const [n, d] of drapes.entries()) {
       const canvas = new OffscreenCanvas(d.w, d.h);
-      canvas.getContext('2d').putImageData(paintDrape(d, winter), 0, 0);
+      canvas.getContext('2d').putImageData(paintDrape(d, look), 0, 0);
       const blob = await canvas.convertToBlob();
       if (my !== drapeToken) return;
       const corner = (px, py) => new maplibregl.MercatorCoordinate((d.x0 + px) / N, (d.y0 + py) / N).toLngLat().toArray();

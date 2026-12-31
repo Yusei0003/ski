@@ -63,7 +63,7 @@ const lifts3d = (() => {
         spans.push({ from: points.length, n });
         for (let j = 0; j <= n; j++) points.push([a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n]);
       }
-      lifts.push({ name: el.tags.name || '', first: el.geometry[0], last: el.geometry.at(-1), k, towers, spans });
+      lifts.push({ tags: el.tags, name: el.tags.name || '', first: el.geometry[0], last: el.geometry.at(-1), k, towers, spans });
     }
     const hs = await elevations(points);
     return lifts
@@ -222,6 +222,30 @@ const lifts3d = (() => {
     }
   }
 
+  // いすが回る道のり。上りは進む向きの右側 (乗車中のカメラと同じ側)、折り返しは半円。
+  // loop = 点 { x, y, z, s (乗り場からの距離) } の並び, upLength = 上りの長さ
+  function loopOf(rails, uphill) {
+    const up = uphill ? rails[1] : [...rails[-1]].reverse();
+    const down = uphill ? [...rails[-1]].reverse() : rails[1];
+    const turn = (from, to, before) => {
+      const c = [0, 1, 2].map((i) => (from[i] + to[i]) / 2);
+      const r = Math.hypot(from[0] - c[0], from[2] - c[2]);
+      const len = Math.hypot(from[0] - before[0], from[2] - before[2]) || 1;
+      const out = [(from[0] - before[0]) / len, (from[2] - before[2]) / len]; // 進んできた向き
+      return Array.from({ length: 7 }, (_, i) => {
+        const t = ((i + 1) / 8) * Math.PI;
+        return [c[0] + (from[0] - c[0]) * Math.cos(t) + out[0] * r * Math.sin(t), c[1], c[2] + (from[2] - c[2]) * Math.cos(t) + out[1] * r * Math.sin(t)];
+      });
+    };
+    const points = [...up, ...turn(up.at(-1), down[0], up.at(-2)), ...down, ...turn(down.at(-1), up[0], down.at(-2)), up[0]];
+    let s = 0;
+    const loop = points.map(([x, y, z], i) => {
+      if (i) s += Math.hypot(x - points[i - 1][0], y - points[i - 1][1], z - points[i - 1][2]);
+      return { x, y, z, s };
+    });
+    return { loop, upLength: loop[up.length - 1].s };
+  }
+
   // 全リフトの形を作る。project は [経度, 緯度] → [東 m, 北 m]
   function build(THREE, lifts, project, exag, winter) {
     const solid = { pos: [], nor: [], col: [] };
@@ -308,6 +332,7 @@ const lifts3d = (() => {
       }
 
       // ワイヤー
+      const rails = { '-1': [], 1: [] }; // 左右のワイヤーの点 (いすを動かすのに使う)
       const line = []; // 中心線の高さ (乗車中のカメラに使う)
       for (let i = 0; i < n - 1; i++) {
         const y0 = ground[i] + height[i];
@@ -323,9 +348,21 @@ const lifts3d = (() => {
           const b = beside(i + 1, side, 0);
           const at = (t) => [a[0] * (1 - t) + b[0] * t, yAt(t), a[2] * (1 - t) + b[2] * t];
           for (let j = 0; j < SPAN_SEGMENTS; j++) pushLine(wires, at(j / SPAN_SEGMENTS), at((j + 1) / SPAN_SEGMENTS), 0.05);
+          for (let j = i === 0 ? 0 : 1; j <= SPAN_SEGMENTS; j++) rails[side].push(at(j / SPAN_SEGMENTS));
         }
       }
-      profiles.push({ key: keyOf([lift.first.lon, lift.first.lat], [lift.last.lon, lift.last.lat]), line, half, project, height, max: k.max, name: lift.name });
+      profiles.push({
+        key: keyOf([lift.first.lon, lift.first.lat], [lift.last.lon, lift.last.lat]),
+        line,
+        half,
+        project,
+        height,
+        max: k.max,
+        name: lift.name,
+        tags: lift.tags,
+        kind: Object.keys(KINDS).find((name) => KINDS[name] === k),
+        ...loopOf(rails, ground[n - 1] >= ground[0]),
+      });
     }
 
     const group = new THREE.Group();
@@ -363,5 +400,5 @@ const lifts3d = (() => {
     return { alt, half: prof.half };
   }
 
-  return { prepare, build, cableAt };
+  return { prepare, build, cableAt, keyOf, pushBox, pushPole, pushQuad };
 })();

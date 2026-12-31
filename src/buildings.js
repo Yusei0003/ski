@@ -6,7 +6,8 @@
 //   地面 … 国土地理院の標高タイル (地形の表示と同じ dem_png z14) を直接読んで、建物ごとの地面の高さを求める
 //   屋根 … roof:shape があればそれ、無ければ小さい建物は切妻・寄棟、大きい建物は平屋根。冬は雪が積もった色
 // 施設 (リフト乗り場・レストラン・ホテルなど) は名前付きのラベルを出す。
-// リフトのワイヤーと支柱 (lifts3d.js)・木 (trees3d.js)・遠くの有名な山 (landmarks3d.js) も、ここで同じ画面に描く。
+// リフトのワイヤーと支柱 (lifts3d.js)・いすとゴンドラ (carriers3d.js)・木 (trees3d.js)・雪面 (snow3d.js)・
+// 遠くの有名な山 (landmarks3d.js)・霧と光 (effects3d.js) も、ここで同じ画面に描く。
 // app.js の map / current / GSI_DEM_URL などを使う。
 // ---------------------------------------------------------------------------
 
@@ -15,6 +16,7 @@ const DEM_ZOOM = 14;
 const BURY = 15; // 地形の細かい凸凹で建物が浮かないよう、壁を地面の下まで伸ばす (m)
 const EAVE = 0.5; // 傾斜屋根の軒の出 (m)
 const POI_MIN_ZOOM = 14.5;
+const SLOW_REACH = 600; // 木を描く範囲がこれより狭まったら、動きが重い端末とみなす (m)
 const LIFT_MIN_ZOOM = 13;
 
 const buildings3d = (() => {
@@ -31,7 +33,14 @@ const buildings3d = (() => {
   let peakData = null; // 有名な山の標高と写真 (landmarks3d.prepare の結果)
   let peakMeshes = [];
   let forest = null; // trees3d.create の結果
-  let season = 'winter';
+  let look = atmosphere.describe({ season: 'winter', time: 'noon', weather: 'clear' }); // 季節・時間帯・天気ごとの見た目
+  let sun = null;
+  let ambient = null;
+  let effects = null; // effects3d.create の結果
+  let snowSurface = null; // snow3d.create の結果
+  let carriers = null; // carriers3d.create の結果
+  let ride = null; // 乗車中のリフト { key, x, z, inside }
+  let lastRender = 0;
   let token = 0;
 
   const loadThree = () => (threePromise ||= import(THREE_URL).then((m) => (THREE = m)));
@@ -245,31 +254,26 @@ const buildings3d = (() => {
 
   // coords は z14 のタイル座標 [x, y] (整数部がタイルの番号)
   async function elevationsAt(coords) {
-    const keys = new Set(coords.map(([x, y]) => `${Math.floor(x)}/${Math.floor(y)}`));
+    // 地図の地形と同じ補間にする (画素の左上の角をその画素の標高とし、右と下の画素とのあいだを補間)。
+    // 半画素でもずれると、斜面では 1m 近い差になって、物が地面に埋もれたり浮いたりする
     const tiles = new Map();
-    await Promise.all(
-      [...keys].map(async (k) => {
-        const [x, y] = k.split('/').map(Number);
-        tiles.set(k, await demTile(x, y));
-      }),
-    );
+    const pixel = 1 / 256;
+    for (const [x, y] of coords) {
+      for (const [a, b] of [[x, y], [x + pixel, y], [x, y + pixel], [x + pixel, y + pixel]]) tiles.set(`${Math.floor(a)}/${Math.floor(b)}`, null);
+    }
+    await Promise.all([...tiles.keys()].map(async (k) => tiles.set(k, await demTile(...k.split('/').map(Number)))));
+    const at = (px, py) => tiles.get(`${px >> 8}/${py >> 8}`)?.[(py & 255) * 256 + (px & 255)];
     return coords.map(([x, y]) => {
-      const tx = Math.floor(x);
-      const ty = Math.floor(y);
-      const h = tiles.get(`${tx}/${ty}`);
-      if (!h) return null;
-      // 画素の中心どうしで双線形補間 (タイルの端は端の画素を使う)
-      const px = Math.min(255, Math.max(0, (x - tx) * 256 - 0.5));
-      const py = Math.min(255, Math.max(0, (y - ty) * 256 - 0.5));
-      const x0 = Math.floor(px);
-      const y0 = Math.floor(py);
-      const x1 = Math.min(255, x0 + 1);
-      const y1 = Math.min(255, y0 + 1);
-      const fx = px - x0;
-      const fy = py - y0;
-      const top = h[y0 * 256 + x0] * (1 - fx) + h[y0 * 256 + x1] * fx;
-      const bottom = h[y1 * 256 + x0] * (1 - fx) + h[y1 * 256 + x1] * fx;
-      return top * (1 - fy) + bottom * fy;
+      const x0 = Math.floor(x * 256);
+      const y0 = Math.floor(y * 256);
+      const h = at(x0, y0);
+      if (h == null) return null;
+      const fx = x * 256 - x0;
+      const fy = y * 256 - y0;
+      const right = at(x0 + 1, y0) ?? h;
+      const below = at(x0, y0 + 1) ?? h;
+      const corner = at(x0 + 1, y0 + 1) ?? h;
+      return (h * (1 - fx) + right * fx) * (1 - fy) + (below * (1 - fx) + corner * fx) * fy;
     });
   }
 
@@ -394,7 +398,7 @@ const buildings3d = (() => {
     const r1 = hash01(b.id + 7);
     const r2 = hash01(b.id + 13);
     const wall = t['building:colour'] || ov.color || (kind === 'hotel' ? '#ece6da' : WALL_COLORS[Math.floor(r1 * WALL_COLORS.length)]);
-    const roof = season === 'winter' ? SNOW_ROOF : t['roof:colour'] || ROOF_COLORS[Math.floor(r2 * ROOF_COLORS.length)];
+    const roof = look.winter ? SNOW_ROOF : t['roof:colour'] || ROOF_COLORS[Math.floor(r2 * ROOF_COLORS.length)];
     const windows = !SMALL_KINDS.test(kind) && !OPEN_KINDS.test(kind) && kind !== 'greenhouse';
     // 窓の段: 基準の地面から1階ずつ (地面より下の段も地下階として同じ模様)
     return { box, roofShape, roofHeight, wallTop, base, ground, levelHeight, wall, roof, windows, across: t['roof:orientation'] === 'across' };
@@ -625,17 +629,19 @@ const buildings3d = (() => {
     map.triggerRepaint();
   }
 
-  let peakKey = null; // 作ってある山の [データ, 季節]。起伏の強調は描くときに渡すので、作り直さない
+  let peakKey = null; // 作ってある山の [データ, 見た目]。起伏の強調は描くときに渡すので、作り直さない
   function rebuildPeaks() {
-    if (peakKey?.[0] === peakData && peakKey?.[1] === season) return;
-    peakKey = [peakData, season];
+    // 光の向きが変わるときだけ描き直す
+    const light = [look.season, look.sun.low && look.time, look.haze].join();
+    if (peakKey?.[0] === peakData && peakKey?.[1] === light) return;
+    peakKey = [peakData, light];
     for (const m of peakMeshes) {
       scene.remove(m);
       landmarks3d.dispose(m);
     }
-    peakMeshes = (peakData?.meshes || []).map((d) => landmarks3d.build(THREE, d, origin, season === 'winter'));
+    peakMeshes = (peakData?.meshes || []).map((d) => landmarks3d.build(THREE, d, origin, look));
     if (peakMeshes.length) scene.add(...peakMeshes);
-    if (peakData?.drapes.length) landmarks3d.showDrapes(peakData.drapes, season === 'winter');
+    if (peakData?.drapes.length) landmarks3d.showDrapes(peakData.drapes, look);
     else landmarks3d.clearDrapes();
   }
 
@@ -647,15 +653,38 @@ const buildings3d = (() => {
         o.material?.dispose();
       });
       liftMesh = null;
+      scene.remove(carriers.group);
+      carriers.dispose();
+      carriers = null;
     }
     if (liftData?.length) {
       const exag = map.getTerrain()?.exaggeration ?? 1;
-      liftMesh = lifts3d.build(THREE, liftData, makeProjector(origin), exag, season === 'winter');
+      liftMesh = lifts3d.build(THREE, liftData, makeProjector(origin), exag, look.winter);
       scene.add(liftMesh.group);
+      carriers = carriers3d.create(THREE, liftMesh.profiles, look.winter);
+      scene.add(carriers.group);
     }
     // 立体のワイヤーが見える距離では、地面の線は影のように薄くする
     const opacity = liftMesh ? ['interpolate', ['linear'], ['zoom'], 14, 1, 15.5, 0.3] : 1;
     for (const id of ['lifts', 'lifts-dash']) map.setPaintProperty(id, 'line-opacity', opacity);
+  }
+
+  function setSnowSurface(next) {
+    if (snowSurface) {
+      scene.remove(snowSurface.mesh);
+      snowSurface.dispose();
+    }
+    snowSurface = next;
+    if (snowSurface) scene.add(snowSurface.mesh);
+  }
+
+  function applyLight() {
+    if (!sun) return;
+    sun.position.set(...look.sun.dir);
+    sun.color.set(look.sun.color);
+    sun.intensity = look.sun.power;
+    ambient.color.set(look.ambient.sky);
+    ambient.intensity = look.ambient.power;
   }
 
   function setForest(next) {
@@ -677,21 +706,32 @@ const buildings3d = (() => {
     onAdd(m, gl) {
       camera = new THREE.Camera();
       scene = new THREE.Scene();
-      // 太陽は南西の空 (x = 東, y = 上, z = 南)
-      const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-      sun.position.set(-0.45, 1, 0.7);
-      scene.add(sun, new THREE.HemisphereLight(0xdfe8f5, 0x8a8f96, 1.5));
+      sun = new THREE.DirectionalLight(0xffffff, 1);
+      ambient = new THREE.HemisphereLight(0xffffff, 0x8a8f96, 1);
+      applyLight();
+      effects = effects3d.create(THREE);
+      scene.add(sun, ambient, effects.group);
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
       renderer.autoClear = false;
       rebuild();
     },
     render(gl, args) {
       const zoom = map.getZoom();
-      if (!(mesh || liftMesh || forest || peakMeshes.length) || zoom < 11.5) return;
+      if (!origin || zoom < 9) return;
+      const now = performance.now();
+      const dt = Math.min(0.2, (now - lastRender) / 1000);
+      lastRender = now;
+      // カメラの位置 (ローカル座標 m, 高さは起伏の強調込み)
+      const base = maplibregl.MercatorCoordinate.fromLngLat(origin);
+      const meter = base.meterInMercatorCoordinateUnits();
+      const at = maplibregl.MercatorCoordinate.fromLngLat(map.transform.getCameraLngLat());
+      const eye = new THREE.Vector3((at.x - base.x) / meter, map.transform.getCameraAltitude(), (at.y - base.y) / meter);
+      const height = eye.y - map.transform.elevation;
+      if (mesh) mesh.visible = zoom > 11.5;
+      const { clientWidth, clientHeight } = map.getContainer();
       if (liftMesh) {
         liftMesh.group.visible = zoom > LIFT_MIN_ZOOM;
-        const { clientWidth, clientHeight } = map.getContainer();
-        const perMeter = map.transform.cameraToCenterDistance * 512 * 2 ** zoom * maplibregl.MercatorCoordinate.fromLngLat(origin).meterInMercatorCoordinateUnits();
+        const perMeter = map.transform.cameraToCenterDistance * 512 * 2 ** zoom * meter;
         for (const { material } of liftMesh.lines) {
           material.uniforms.viewport.value.set(clientWidth, clientHeight);
           material.uniforms.perMeter.value = perMeter;
@@ -700,20 +740,39 @@ const buildings3d = (() => {
       }
       const vp = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix);
       const model = new THREE.Matrix4().fromArray(map.transform.getMatrixForModel(origin, 0));
-      camera.projectionMatrix = vp.multiply(model);
+      // 地図は高さの縮尺を「画面の中心の緯度」で決める。原点の緯度のままだと、南北に離れるほど地形から上下にずれる
+      const rise = maplibregl.MercatorCoordinate.fromLngLat(map.getCenter()).meterInMercatorCoordinateUnits() / meter;
+      camera.projectionMatrix = vp.multiply(model).scale(new THREE.Vector3(1, rise, 1));
       const exag = map.getTerrain()?.exaggeration ?? 1;
       for (const m of peakMeshes) landmarks3d.update(THREE, m, camera.projectionMatrix, exag);
+      if (tour) trees3d.watchSpeed();
+      const slow = trees3d.reach < SLOW_REACH; // 動きが重い端末では、雪面と木の影を省く
       if (forest) {
         forest.group.visible = trees3d.enabled;
         if (trees3d.enabled) {
-          trees3d.watchSpeed();
-          forest.update({ matrix: camera.projectionMatrix, exag, reach: trees3d.reach, winter: season === 'winter' });
+          forest.update({ matrix: camera.projectionMatrix, eye, height, exag, reach: trees3d.reach, look, shadows: !slow });
         }
       }
+      snowSurface?.update({ look, eye, exag, height, wanted: !slow });
+      if (carriers) {
+        carriers.group.visible = zoom > LIFT_MIN_ZOOM;
+        const moving = carriers.group.visible && carriers.update(eye, dt, ride) > 0;
+        // いすが見えている間は、地図を動かしていなくても描き続ける
+        if (moving && !tour) animate();
+      }
+      effects.update({ look, eye, focus: map.transform.cameraToCenterDistance / (512 * 2 ** zoom * meter), aspect: clientWidth / clientHeight });
       renderer.resetState();
       renderer.render(scene, camera);
     },
   };
+
+  let animateTimer = 0;
+  function animate() {
+    animateTimer ||= setTimeout(() => {
+      animateTimer = 0;
+      map.triggerRepaint();
+    }, 33);
+  }
 
   function ensureLayer() {
     if (!map.getLayer(layer.id)) map.addLayer(layer, map.getLayer('lift-labels') ? 'lift-labels' : undefined);
@@ -791,7 +850,11 @@ const buildings3d = (() => {
     state = null;
     liftData = null;
     peakData = null;
-    if (scene) setForest(null);
+    ride = null;
+    if (scene) {
+      setForest(null);
+      setSnowSurface(null);
+    }
     rebuild();
     let data;
     let osm;
@@ -804,6 +867,7 @@ const buildings3d = (() => {
     if (my !== token) return;
     origin = resort.center;
     ensureLayer();
+    setSnowSurface(snow3d.create(THREE, toFeatures(osm || { elements: [] }), makeProjector(origin), origin, elevationsAt));
     lifts3d.prepare(osm?.elements || [], elevations).then((prepared) => {
       if (my !== token) return;
       liftData = prepared;
@@ -851,9 +915,23 @@ const buildings3d = (() => {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(rebuild, 120);
     },
-    setSeason(name) {
-      season = name;
-      rebuild();
+    // 季節・時間帯・天気。next は atmosphere.describe の結果
+    setLook(next) {
+      const rebuildAll = next.season !== look.season;
+      look = next;
+      applyLight();
+      if (rebuildAll) rebuild();
+      else if (scene) rebuildPeaks();
+      map.triggerRepaint();
+    },
+    // 乗車中のリフトの線 coords と今の地点。inside は一人称か。降りたら null
+    setRide(coords, lngLat, inside) {
+      if (!coords || !origin) {
+        ride = null;
+        return;
+      }
+      const [x, y] = makeProjector(origin)(lngLat);
+      ride = { key: lifts3d.keyOf(coords[0], coords.at(-1)), x, z: -y, inside };
     },
     // リフトの線 coords の上の地点 lngLat での、ワイヤーの高さ { alt, half }。立体が無ければ null
     cableAt: (coords, lngLat) => lifts3d.cableAt(liftMesh, coords, lngLat),

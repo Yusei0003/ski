@@ -214,8 +214,9 @@ function makePathSampler(coords) {
 const buildQuery = window.buildOsmQuery; // osm-query.js
 
 // 今は動いていないリフトを除き、架け替えられたリフトの名前などを直す (resorts.js の closedLifts / renewedLifts)。
+// コースの線のつなぎ替え (courseFixes) もここで行う。
 // 一覧・地図の線・立体のワイヤーや乗り場の名前がすべて同じ結果になるよう、データを読んだ直後にここを通す。
-function withCurrentLifts(id, osm) {
+function withCorrections(id, osm) {
   const { closedLifts = {}, renewedLifts = {} } = window.RESORTS.find((r) => r.id === id) || {};
   const elements = [];
   for (const el of osm.elements) {
@@ -233,7 +234,55 @@ function withCurrentLifts(id, osm) {
     const merged = Object.entries({ ...tags, ...renewed }).filter(([, value]) => value !== null);
     elements.push({ ...el, tags: Object.fromEntries(merged) });
   }
-  return { ...osm, elements };
+  return { ...osm, elements: withCourseFixes(id, elements) };
+}
+
+const courseFixesOf = (id) => window.RESORTS.find((r) => r.id === id)?.courseFixes || {};
+
+// 2 本の線 (点は [経度, 緯度]) が交わる点の番号 [a の何番目, b の何番目]。無ければ null
+function junctionOf(a, b) {
+  for (const [i, p] of a.entries()) {
+    const j = b.findIndex((q) => distance(p, q) < 3);
+    if (j >= 0) return [i, j];
+  }
+  return null;
+}
+
+// resorts.js の courseFixes の turn どおりに、コースの線をつなぎ替える
+function withCourseFixes(id, elements) {
+  let out = elements;
+  const lngLats = (el) => el.geometry.map((p) => [p.lon, p.lat]);
+  for (const [courseId, { turn }] of Object.entries(courseFixesOf(id))) {
+    const course = out.find((el) => el.id === Number(courseId));
+    const branch = out.find((el) => el.id === turn);
+    const at = course && branch && junctionOf(lngLats(course), lngLats(branch));
+    if (!at) continue; // OSM 側で直ったときは何もしない
+    const [i, j] = at;
+    const { name, 'name:ja': _ja, 'name:en': _en, ...unnamed } = course.tags;
+    out = out.flatMap((el) => {
+      if (el === branch) return [];
+      if (el !== course) return [el];
+      return [
+        { ...course, geometry: [...course.geometry.slice(0, i), ...branch.geometry.slice(j)] },
+        { ...course, id: -course.id, tags: unnamed, geometry: course.geometry.slice(i) },
+      ];
+    });
+  }
+  return out;
+}
+
+// courseFixes の finish: 滑るときに、合流先のコースの終わりまで続ける
+function withFinishes(id, runs, features) {
+  const lineOf = (wayId) => features.find((f) => f.id === wayId)?.geometry.coordinates;
+  for (const [courseId, { finish }] of Object.entries(courseFixesOf(id))) {
+    const [line, rest] = [lineOf(Number(courseId)), lineOf(finish)];
+    const run = line && rest && runs.find((r) => r.coords.at(-1) === line.at(-1));
+    const at = run && junctionOf([run.coords.at(-1)], rest);
+    if (!at) continue;
+    run.coords = run.coords.concat(rest.slice(at[1] + 1));
+    run.length = lineLength(run.coords);
+  }
+  return runs;
 }
 
 // GitHub Actions が週1回保存している data/<id>.js を読む (無ければ null)。
@@ -242,7 +291,7 @@ function withCurrentLifts(id, osm) {
 function fetchBundledData(id) {
   const loaded = () => {
     const data = window.SKI_DATA?.[id];
-    return data?.elements?.length ? withCurrentLifts(id, data) : null;
+    return data?.elements?.length ? withCorrections(id, data) : null;
   };
   const data = loaded();
   if (data) return Promise.resolve(data);
@@ -604,55 +653,28 @@ function buildLiftList(features) {
 // 地図
 // ---------------------------------------------------------------------------
 
-// 季節ごとの見た目。地理院の航空写真は雪の無い時期のものなので、
-// 冬は写真を白っぽく加工し、雪面の陰影と圧雪ゲレンデの白い帯を重ねて雪景色を表現する。
-const SEASONS = {
-  winter: {
-    photo: {
-      'raster-saturation': -0.85,
-      'raster-brightness-min': 0.5,
-      'raster-brightness-max': 1,
-      'raster-contrast': 0.1,
-    },
-    snowLayers: 'visible',
-    sky: {
-      'sky-color': '#9fbfdf',
-      'horizon-color': '#e9eff5',
-      'fog-color': '#f1f4f7',
-      'sky-horizon-blend': 0.7,
-      'horizon-fog-blend': 0.6,
-      'fog-ground-blend': 0.6,
-      'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 12, 0],
-    },
-  },
-  summer: {
-    photo: {
-      'raster-saturation': 0,
-      'raster-brightness-min': 0,
-      'raster-brightness-max': 1,
-      'raster-contrast': 0,
-    },
-    snowLayers: 'none',
-    sky: {
-      'sky-color': '#7fb4e6',
-      'horizon-color': '#dcebf7',
-      'fog-color': '#eaf2f9',
-      'sky-horizon-blend': 0.6,
-      'horizon-fog-blend': 0.7,
-      'fog-ground-blend': 0.75,
-      'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 12, 0],
-    },
-  },
-};
+// 季節・時間帯・天気 (見た目の中身は atmosphere.js)
+const scenery = { season: 'winter', time: 'noon', weather: 'clear' };
 
-function applySeason(name) {
-  const season = SEASONS[name];
-  for (const [prop, value] of Object.entries(season.photo)) map.setPaintProperty('photo', prop, value);
-  for (const id of ['snow-shade', 'run-areas-snow', 'runs-snow']) map.setLayoutProperty(id, 'visibility', season.snowLayers);
-  map.setSky(season.sky);
-  document.querySelectorAll('[data-season]').forEach((b) => b.classList.toggle('active', b.dataset.season === name));
-  snowfall.setSeason(name);
-  if (typeof buildings3d !== 'undefined') buildings3d.setSeason(name);
+function applyLook(changes = {}) {
+  Object.assign(scenery, changes);
+  const look = atmosphere.describe(scenery);
+  const paint = (layer, props) => Object.entries(props).forEach(([name, value]) => map.setPaintProperty(layer, name, value));
+  paint('photo', look.photo);
+  for (const id of ['snow-shade', 'run-areas-snow', 'runs-snow']) map.setLayoutProperty(id, 'visibility', look.winter ? 'visible' : 'none');
+  paint('snow-shade', look.snowShade);
+  map.setLayoutProperty('sun-shade', 'visibility', look.sunShade ? 'visible' : 'none');
+  if (look.sunShade) paint('sun-shade', look.sunShade);
+  map.setSky(look.sky);
+  for (const key of ['season', 'time', 'weather']) {
+    document.querySelectorAll(`[data-${key}]`).forEach((b) => {
+      b.classList.toggle('active', b.dataset[key] === scenery[key]);
+      b.setAttribute('aria-pressed', String(b.dataset[key] === scenery[key]));
+    });
+  }
+  document.querySelector('[data-weather=storm]').textContent = look.winter ? '🌨 吹雪' : '🌫 霧';
+  snowfall.setSeason(scenery.season, scenery.weather === 'storm');
+  if (typeof buildings3d !== 'undefined') buildings3d.setLook(look);
 }
 
 const map = new maplibregl.Map({
@@ -667,7 +689,7 @@ const map = new maplibregl.Map({
   style: {
     version: 8,
     glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
-    sky: SEASONS.winter.sky,
+    sky: atmosphere.describe(scenery).sky,
     sources: {
       photo: {
         type: 'raster',
@@ -701,7 +723,7 @@ const map = new maplibregl.Map({
     },
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': '#f4f7fa' } },
-      { id: 'photo', type: 'raster', source: 'photo', paint: SEASONS.winter.photo },
+      { id: 'photo', type: 'raster', source: 'photo', paint: atmosphere.describe(scenery).photo },
       {
         id: 'snow-shade',
         type: 'hillshade',
@@ -741,6 +763,14 @@ const map = new maplibregl.Map({
         source: 'ski',
         filter: ['==', ['get', 'kind'], 'run-area'],
         paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.18 },
+      },
+      // 朝日・夕日のときの、斜面の日なたと日かげ
+      {
+        id: 'sun-shade',
+        type: 'hillshade',
+        source: 'hillshade-dem',
+        layout: { visibility: 'none' },
+        paint: { 'hillshade-illumination-anchor': 'map', 'hillshade-exaggeration': 0.5 },
       },
       {
         id: 'runs-casing',
@@ -858,7 +888,7 @@ map.on('moveend', () => {
 
 map.on('load', () => {
   map.setTerrain({ source: 'dem', exaggeration: Number(exagInput.value) });
-  applySeason('winter');
+  applyLook();
   const initial = RESORTS.find((r) => r.id === new URLSearchParams(location.search).get('resort')) || RESORTS[0];
   selectResort(initial);
 });
@@ -873,6 +903,7 @@ const snowfall = (() => {
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let enabled = !reduceMotion;
   let season = 'winter';
+  let storm = false; // 吹雪: 数を増やし、横なぐりに降らせる
   let flakes = [];
   let frame = 0;
   let last = 0;
@@ -882,7 +913,7 @@ const snowfall = (() => {
     canvas.width = canvas.clientWidth * dpr;
     canvas.height = canvas.clientHeight * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const count = Math.round((canvas.clientWidth * canvas.clientHeight) / 9000);
+    const count = Math.round((canvas.clientWidth * canvas.clientHeight) / (storm ? 2600 : 9000));
     flakes = Array.from({ length: count }, () => ({
       x: Math.random() * canvas.clientWidth,
       y: Math.random() * canvas.clientHeight,
@@ -898,7 +929,28 @@ const snowfall = (() => {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineCap = 'round';
+    if (storm) {
+      const gust = 260 + 120 * Math.sin(time / 1700) + 60 * Math.sin(time / 610); // 風の強弱
+      for (const f of flakes) {
+        const [vx, vy] = [-gust * (0.5 + f.r / 3), f.v * 2.4 * (0.6 + f.r / 3)];
+        f.x += vx * dt;
+        f.y += vy * dt;
+        if (f.y > h + 5) f.y = -5;
+        if (f.x < -20) {
+          f.x = w + 20;
+          f.y = Math.random() * h;
+        }
+        ctx.lineWidth = f.r;
+        ctx.beginPath();
+        ctx.moveTo(f.x, f.y);
+        ctx.lineTo(f.x - vx * 0.022, f.y - vy * 0.022);
+        ctx.stroke();
+      }
+      frame = requestAnimationFrame(draw);
+      return;
+    }
     ctx.beginPath();
     for (const f of flakes) {
       f.y += f.v * dt * (f.r / 2);
@@ -915,7 +967,7 @@ const snowfall = (() => {
   }
 
   function update() {
-    const on = enabled && season === 'winter';
+    const on = season === 'winter' && (enabled || (storm && !reduceMotion));
     canvas.hidden = !on;
     cancelAnimationFrame(frame);
     if (on) {
@@ -932,9 +984,10 @@ const snowfall = (() => {
       enabled = v;
       update();
     },
-    setSeason(v) {
+    setSeason(v, stormy) {
       season = v;
-      document.getElementById('snow-toggle').disabled = v !== 'winter';
+      storm = stormy;
+      document.getElementById('snow-toggle').disabled = v !== 'winter' || storm; // 吹雪のときは必ず降る
       update();
     },
   };
@@ -999,9 +1052,9 @@ exagInput.addEventListener('input', () => {
   buildings3d.refresh();
 });
 
-document.querySelectorAll('[data-season]').forEach((b) =>
-  b.addEventListener('click', () => applySeason(b.dataset.season)),
-);
+for (const key of ['season', 'time', 'weather']) {
+  document.querySelectorAll(`[data-${key}]`).forEach((b) => b.addEventListener('click', () => applyLook({ [key]: b.dataset[key] })));
+}
 $('snow-toggle').addEventListener('change', (e) => snowfall.setEnabled(e.target.checked));
 $('trees-toggle').addEventListener('change', (e) => {
   trees3d.enabled = e.target.checked;
@@ -1097,7 +1150,7 @@ async function selectResort(resort) {
     }
   }
   if (token !== loadToken) return;
-  if (!bundled) osm = withCurrentLifts(resort.id, osm); // 保存済みデータは読み込み時に済んでいる
+  if (!bundled) osm = withCorrections(resort.id, osm); // 保存済みデータは読み込み時に済んでいる
 
   const features = toFeatures(osm);
   const areaList = buildAreas(osm, resort, features);
@@ -1105,7 +1158,7 @@ async function selectResort(resort) {
     const coords = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates;
     f.properties.area = assignArea(coords, areaList)?.name || 'その他';
   }
-  const runs = buildRunList(features);
+  const runs = withFinishes(resort.id, buildRunList(features), features);
   const lifts = buildLiftList(features);
   const lineFeatures = features.filter((f) => f.geometry.type === 'LineString');
   const bounds = lineFeatures.length
@@ -1665,6 +1718,7 @@ function stopTour() {
   cancelAnimationFrame(tour.frame);
   const wasPath = tour.kind === 'path';
   tour = null;
+  buildings3d.setRide(null);
   if (wasPath) {
     setFreeLook(false);
     setCameraMode('pov'); // 次の滑走・乗車はまた一人称から
@@ -1752,6 +1806,7 @@ async function startPathTour(item) {
     heading += angleDiff(heading, desired) * (1 - Math.exp(-dt * 1.8));
     const groundHere = ground(pos, lastGround);
     lastGround = groundHere;
+    if (isLift) buildings3d.setRide(coords, pos, cameraMode === 'pov');
     const { camPos, camAlt, lookPos, lookAlt } = cameraFor(cameraMode, {
       pos,
       heading,

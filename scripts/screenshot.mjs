@@ -1,7 +1,7 @@
 // 本物の地図タイルでアプリの画面を撮影する (GitHub Actions の「画面の撮影」から実行)。
 //   node scripts/screenshot.mjs <URL> <出力フォルダ> <撮影内容 JSON>
 // 撮影内容: [{ "name": "appi-base", "resort": "appi", "center": [経度, 緯度], "zoom": 16, "pitch": 60, "bearing": 0,
-//              "season": "winter", "width": 1280, "height": 800 }]
+//              "season": "winter", "time": "morning|noon|evening", "weather": "clear|cloudy|storm", "width": 1280, "height": 800 }]
 //   "eye" / "look": [経度, 緯度, 高さ] … center などの代わりに、カメラの位置と見る点を指定 (高さは起伏の強調込みの標高 m)
 //   "lifts" / "peaks" / "trees": true … リフト / 有名な山 / (滑走中・乗車中の) 木の立体表示を待つ, "ride": "ビスタ" / "run": "ハヤブサ" … その名前のリフトに乗車中 / コースを滑走中 / "route": "やさしめ" (+ "area": "八方") … 頂上から麓までを滑走中の画面 (camera: pov・chase など。無ければアプリの既定, wait: 乗ってからの秒数)
 import { chromium } from 'playwright';
@@ -26,7 +26,7 @@ async function shoot(s) {
   if (s.lifts) await page.waitForFunction(() => buildings3d.lifts.length > 0, null, { timeout: 120000 });
   if (s.peaks) await page.waitForFunction(() => buildings3d.peaksReady, null, { timeout: 120000 });
   await page.evaluate(() => { trees3d.autoReach = false; }); // ソフトウェア描画は遅いので、木の範囲を自動で狭めさせない
-  if (s.season) await page.$eval(`[data-season=${s.season}]`, (b) => b.click());
+  for (const key of ['season', 'time', 'weather']) if (s[key]) await page.$eval(`[data-${key}=${s[key]}]`, (b) => b.click());
   if (s.hidePanel) await page.evaluate(() => document.getElementById('panel').classList.add('collapsed'));
   await page.evaluate((s) => {
     const at = ([lng, lat]) => new maplibregl.LngLat(lng, lat);

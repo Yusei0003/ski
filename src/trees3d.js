@@ -18,6 +18,7 @@ const trees3d = (() => {
   const CLEARANCE = { run: 13, lift: 8, building: 4 }; // 中心線や壁から木までの距離 (m)
   const SLOW_FRAME = 45; // 1 コマがこれより長くかかり続けたら、範囲を狭める (ms)
   const BUILD_TIME = 6; // 木の用意を続けてよい時間 (ms)
+  const SHADOW_REACH = 260; // 影を描く範囲 (m)
   const TILE = 512; // 絵 1 枚の大きさ (画素)
   const KINDS = 4; // 針葉樹・広葉樹それぞれの絵の種類
 
@@ -269,6 +270,75 @@ const trees3d = (() => {
 
   // ------------------------------------------------------------------ 描画
 
+  // 木が伸びてくる途中の大きさ。影も同じ大きさにする
+  const TREE_SIZE = `
+        float treeSize(float height, float share, float d) {
+          float range = reach * share;
+          return height * (1.0 - smoothstep(range * 0.8, range, d)) * smoothstep(3.0, 9.0, d);
+        }`;
+  const TREE_UV = `vec2((mod(look.x, ${KINDS}.0) + 0.5 + position.x * (fract(look.z * 7.0) < 0.5 ? -0.99 : 0.99)) / ${KINDS}.0,
+                     (1.0 - floor(look.x / ${KINDS}.0) + position.y) * 0.5)`;
+
+  // 木の影: 木の絵を、太陽と反対の向きに地面へ寝かせる
+  function makeShadowMaterial(THREE) {
+    return new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      transparent: false, // 建物や木より先に描く
+      depthWrite: false,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.DstColorFactor,
+      blendDst: THREE.ZeroFactor,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
+      uniforms: {
+        atlas: { value: null },
+        eye: { value: new THREE.Vector3() },
+        exag: { value: 1 },
+        reach: { value: REACH },
+        lay: { value: new THREE.Vector2() }, // 高さ 1m の木の影の向きと長さ
+        shade: { value: new THREE.Color() },
+        strength: { value: 0 },
+      },
+      vertexShader: `
+        attribute vec4 tree;
+        attribute vec3 look;
+        attribute vec2 slope; // 地面の傾き (東, 南へ 1m 進むと上がる高さ)
+        uniform vec3 eye;
+        uniform float exag;
+        uniform float reach;
+        uniform vec2 lay;
+        varying vec2 vUv;
+        varying float vFade;
+        ${TREE_SIZE}
+        void main() {
+          vec3 root = vec3(tree.x, tree.y * exag, tree.z);
+          float d = distance(eye, root);
+          float size = treeSize(tree.w, look.y, d);
+          vec2 across = normalize(vec2(-lay.y, lay.x));
+          vec2 o = (lay * position.y + across * position.x) * size;
+          vec3 p = root + vec3(o.x, dot(slope, o) * exag, o.y);
+          vUv = ${TREE_UV};
+          vFade = 1.0 - smoothstep(${SHADOW_REACH}.0 * 0.6, ${SHADOW_REACH}.0, d);
+          mat4 m = projectionMatrix * modelViewMatrix;
+          gl_Position = m * vec4(p, 1.0);
+          vec4 q = m * vec4(mix(p, eye, 0.035), 1.0); // 地面に埋もれないよう、前後の判定だけ手前にする
+          if (gl_Position.w > 0.0 && q.w > 0.0) gl_Position.z = q.z / q.w * gl_Position.w;
+        }`,
+      fragmentShader: `
+        uniform sampler2D atlas;
+        uniform vec3 shade;
+        uniform float strength;
+        varying vec2 vUv;
+        varying float vFade;
+        void main() {
+          float a = min(1.0, texture2D(atlas, vUv).a * 1.4) * vFade * strength;
+          if (a < 0.02) discard;
+          // 下の色に掛ける。雪の上の影は青みがかる
+          gl_FragColor = vec4(mix(vec3(1.0), shade, a), 1.0);
+        }`,
+    });
+  }
+
   function makeMaterial(THREE) {
     return new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
@@ -278,6 +348,7 @@ const trees3d = (() => {
         exag: { value: 1 },
         reach: { value: REACH },
         haze: { value: new THREE.Color() },
+        sunlight: { value: new THREE.Color(1, 1, 1) },
       },
       vertexShader: `
         attribute vec4 tree; // 東, 標高, 南, 木の高さ (m)
@@ -288,21 +359,20 @@ const trees3d = (() => {
         varying vec2 vUv;
         varying float vLight;
         varying float vHaze;
+        ${TREE_SIZE}
         void main() {
           vec3 root = vec3(tree.x, tree.y * exag, tree.z);
           vec3 toEye = eye - root;
           float d = length(toEye);
-          float range = reach * look.y;
           // 遠くの木は、近づくにつれて伸びてくる。カメラのすぐ前の木は、視界をふさがないよう縮める
-          float size = tree.w * (1.0 - smoothstep(range * 0.8, range, d)) * smoothstep(3.0, 9.0, d);
+          float size = treeSize(tree.w, look.y, d);
           vec2 flat2 = normalize(toEye.xz + vec2(1e-4));
           vec3 right = vec3(flat2.y, 0.0, -flat2.x);
           // 上から見下ろすときは、板を少し寝かせて薄く見えないようにする
           float lean = 0.6 * clamp(toEye.y / d, 0.0, 1.0);
           vec3 up = normalize(vec3(-flat2.x * lean, 1.0, -flat2.y * lean));
           vec3 p = root + right * position.x * size + up * (position.y * size - 0.04 * size);
-          vUv = vec2((mod(look.x, ${KINDS}.0) + 0.5 + position.x * (fract(look.z * 7.0) < 0.5 ? -0.99 : 0.99)) / ${KINDS}.0,
-                     (1.0 - floor(look.x / ${KINDS}.0) + position.y) * 0.5);
+          vUv = ${TREE_UV};
           vLight = look.z;
           vHaze = smoothstep(0.15, 1.0, d / ${REACH}.0) * 0.45;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
@@ -310,6 +380,7 @@ const trees3d = (() => {
       fragmentShader: `
         uniform sampler2D atlas;
         uniform vec3 haze;
+        uniform vec3 sunlight;
         varying vec2 vUv;
         varying float vLight;
         varying float vHaze;
@@ -319,7 +390,7 @@ const trees3d = (() => {
           vec2 px = fwidth(vUv) * vec2(${TILE * KINDS}.0, ${TILE * 2}.0);
           float level = max(0.0, log2(max(px.x, px.y)));
           if (c.a * (1.0 + level * 0.3) < 0.5) discard;
-          gl_FragColor = vec4(mix(c.rgb / c.a * vLight, haze, vHaze), 1.0);
+          gl_FragColor = vec4(mix(c.rgb / c.a * vLight * sunlight, haze, vHaze), 1.0);
         }`,
     });
   }
@@ -337,6 +408,7 @@ const trees3d = (() => {
     const meter = base.meterInMercatorCoordinateUnits();
     const group = new THREE.Group();
     const material = makeMaterial(THREE);
+    const shadowMaterial = makeShadowMaterial(THREE);
     const quad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
     const chunks = new Map(); // "列,行" → { mesh, ranges, center, radius } / 準備中は { retryAt }
     const frustum = new THREE.Frustum();
@@ -368,20 +440,29 @@ const trees3d = (() => {
       }
       if (!found.length) return;
       const zoom = 2 ** 14;
-      const ground = await elevationsAt(found.map((t) => [t.x * zoom, t.y * zoom]));
+      // 根元と、その東と南の地面の高さ (傾きは影を寝かせるのに使う)
+      const beside = 6 * meter;
+      const ground = await elevationsAt(
+        found.flatMap((t) => [[t.x * zoom, t.y * zoom], [(t.x + beside) * zoom, t.y * zoom], [t.x * zoom, (t.y + beside) * zoom]]),
+      );
       if (disposed) return;
       if (ground.some((h) => h == null)) {
         chunk.retryAt = performance.now() + 15000; // 標高が読めなかったら、少し待ってやり直す
         return;
       }
-      found.forEach((t, i) => (t.ground = ground[i]));
+      found.forEach((t, i) => {
+        t.ground = ground[i * 3];
+        t.slope = [(ground[i * 3 + 1] - t.ground) / 6, (ground[i * 3 + 2] - t.ground) / 6];
+      });
       found.sort((a, b) => b.range - a.range); // 遠くでは先頭の木だけを描けばよい
       const tree = new Float32Array(found.length * 4);
       const look = new Float32Array(found.length * 3);
+      const slope = new Float32Array(found.length * 2);
       let [low, high] = [Infinity, -Infinity];
       found.forEach((t, i) => {
         tree.set([(t.x - base.x) / meter, t.ground, (t.y - base.y) / meter, t.height], i * 4);
         look.set([t.kind, t.range, t.light], i * 3);
+        slope.set(t.slope, i * 2);
         low = Math.min(low, t.ground);
         high = Math.max(high, t.ground);
       });
@@ -390,12 +471,18 @@ const trees3d = (() => {
       geometry.setAttribute('position', quad.attributes.position);
       geometry.setAttribute('tree', new THREE.InstancedBufferAttribute(tree, 4));
       geometry.setAttribute('look', new THREE.InstancedBufferAttribute(look, 3));
+      geometry.setAttribute('slope', new THREE.InstancedBufferAttribute(slope, 2));
       const mesh = new THREE.Mesh(geometry, material);
       mesh.frustumCulled = false; // 下の update で見える範囲を判定する
       mesh.visible = false;
-      group.add(mesh);
+      const shadow = new THREE.Mesh(geometry, shadowMaterial);
+      shadow.frustumCulled = false;
+      shadow.visible = false;
+      shadow.renderOrder = -0.4; // 雪面の後、建物の前
+      group.add(mesh, shadow);
       Object.assign(chunk, {
         mesh,
+        shadow,
         ranges: found.map((t) => t.range),
         center: [((col + 0.5) * CHUNK + data.x) * CELL, ((row + 0.5) * CHUNK + data.y) * CELL].map((v, i) => (v - [base.x, base.y][i]) / meter),
         middle: (low + high) / 2,
@@ -421,19 +508,29 @@ const trees3d = (() => {
     }
 
     // 毎フレーム: カメラの近くのまとまりを用意し、見えるものだけを描く
-    function update({ matrix, exag, reach, winter }) {
-      const camera = map.transform.getCameraLngLat();
-      const altitude = map.transform.getCameraAltitude();
-      const at = maplibregl.MercatorCoordinate.fromLngLat(camera);
-      const [ex, ez] = [(at.x - base.x) / meter, (at.y - base.y) / meter];
-      group.visible = altitude - map.transform.elevation < reach;
+    // eye: カメラの位置 (m) / height: 地面からカメラまでのおおよその高さ (m)
+    function update({ matrix, eye, height, exag, reach, look, shadows: allowed }) {
+      const [ex, ez] = [eye.x, eye.z];
+      const at = { x: base.x + ex * meter, y: base.y + ez * meter };
+      group.visible = height < reach;
       if (!group.visible) return;
       const u = material.uniforms;
-      u.eye.value.set(ex, altitude, ez);
+      u.eye.value.copy(eye);
       u.exag.value = exag;
       u.reach.value = reach;
-      u.atlas.value = atlas(THREE, winter);
-      u.haze.value.setRGB(...(winter ? [0.87, 0.91, 0.95] : [0.72, 0.8, 0.86]));
+      u.atlas.value = atlas(THREE, look.winter);
+      u.haze.value.setRGB(...look.haze);
+      u.sunlight.value.setRGB(...(look.sun.low ? [1.05, 0.98, 0.93] : [1, 1, 1]));
+      const shadows = allowed && look.shadow > 0;
+      if (shadows) {
+        const v = shadowMaterial.uniforms;
+        for (const name of ['eye', 'exag', 'reach', 'atlas']) v[name].value = u[name].value;
+        const [x, y, z] = look.sun.dir;
+        const length = Math.min(3.2, Math.hypot(x, z) / y); // 高さ 1m あたりの影の長さ
+        v.lay.value.set(-x, -z).setLength(length);
+        v.shade.value.setRGB(...(look.winter ? look.shade.map((c) => 0.45 + 0.55 * c) : [0.74, 0.75, 0.78]));
+        v.strength.value = look.shadow;
+      }
 
       const [col0, row0] = [(at.x / CELL - data.x) / CHUNK, (at.y / CELL - data.y) / CHUNK];
       const n = Math.ceil(reach / span);
@@ -458,7 +555,7 @@ const trees3d = (() => {
         const flat = Math.hypot(c.center[0] - ex, c.center[1] - ez);
         if (flat > REACH * 3) {
           // 遠く離れたものは片付ける
-          group.remove(c.mesh);
+          group.remove(c.mesh, c.shadow);
           c.mesh.geometry.dispose();
           chunks.delete(key);
           continue;
@@ -467,7 +564,10 @@ const trees3d = (() => {
         sphere.center.set(c.center[0], c.middle * exag, c.center[1]);
         sphere.radius = Math.hypot(span * 0.71, c.rise * exag) + 25;
         c.mesh.visible = nearest < 1 && frustum.intersectsSphere(sphere);
-        if (!c.mesh.visible) continue;
+        // 影は木の外側へ伸びるので、画面の少し外の木の分も描く
+        sphere.radius += 40;
+        c.shadow.visible = shadows && nearest < 1 && flat - span * 0.71 < SHADOW_REACH && frustum.intersectsSphere(sphere);
+        if (!c.mesh.visible && !c.shadow.visible) continue;
         // ranges は大きい順。nearest より遠くまで見える木の本数を二分探索で求める
         let [lo, hi] = [0, c.ranges.length];
         while (lo < hi) {
@@ -486,6 +586,7 @@ const trees3d = (() => {
       disposed = true;
       for (const c of chunks.values()) c.mesh?.geometry.dispose();
       material.dispose();
+      shadowMaterial.dispose();
       quad.dispose();
     }
     return { group, update, dispose };
