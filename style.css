@@ -484,5 +484,4 @@ body.hide-area-labels .area-label { display: none; }
 .poi-marker.poi-lift::after { border-top-color: #e65100; }
 .poi-marker .poi-name:empty { display: none; }
 body.show-pois .poi-marker { display: flex; }
-body.show-pois .poi-marker.poi-hidden { display: none; }
 body.hide-area-labels .poi-marker { display: none; }

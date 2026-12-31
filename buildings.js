@@ -26,7 +26,6 @@ const buildings3d = (() => {
   let state = null; // { resort, parsed, ground }
   let season = 'winter';
   let token = 0;
-  let poiMarkers = [];
 
   const loadThree = () => (threePromise ||= import(THREE_URL).then((m) => (THREE = m)));
 
@@ -63,15 +62,20 @@ const buildings3d = (() => {
   }
 
   const SMALL_KINDS = /^(shed|garage|garages|hut|cabin|kiosk|toilets|carport|service|storage_tank|bunker)$/;
+  const OPEN_KINDS = /^(roof|carport|bridge|pedestrian_overpass)$/; // 壁が無く、下を通れるもの
   const HOUSE_KINDS = /^(house|detached|residential|semidetached_house|chalet|farm|bungalow|terrace)$/;
 
   // 階数の推定 (タグが無いとき)
   function guessLevels(kind, area, tags) {
     if (SMALL_KINDS.test(kind)) return 1;
     if (kind === 'hotel' || tags.tourism === 'hotel') return area > 2500 ? 6 : area > 1000 ? 4 : 3;
-    if (kind === 'apartments' || kind === 'dormitory') return 4;
-    if (tags.tourism === 'guest_house' || kind === 'hostel') return 3;
-    if (HOUSE_KINDS.test(kind)) return 2;
+    if (kind === 'apartments' || kind === 'dormitory' || tags.tourism === 'apartment') {
+      return area > 800 ? 5 : area > 300 ? 4 : area > 150 ? 3 : 2;
+    }
+    if (tags.tourism === 'guest_house' || kind === 'hostel') return area > 150 ? 3 : 2;
+    if (HOUSE_KINDS.test(kind) || tags.tourism === 'chalet') return 2;
+    if (kind === 'train_station' || kind === 'greenhouse' || kind === 'hangar') return 1;
+    if (kind === 'school') return 3;
     if (area > 2000) return 3;
     if (area < 40) return 1;
     return 2;
@@ -84,7 +88,7 @@ const buildings3d = (() => {
   }
 
   // OSM の要素 → 建物 ({ rings, tags, name, ... }) と施設の点
-  function parse(elements, resort) {
+  function parse(elements, resort, lifts) {
     const toRing = (geom) => {
       const pts = geom.map((p) => [p.lon, p.lat]);
       if (pts.length > 1 && pts[0][0] === pts.at(-1)[0] && pts[0][1] === pts.at(-1)[1]) pts.pop();
@@ -123,16 +127,21 @@ const buildings3d = (() => {
     // 施設の点 (建物と同じ名前の点は建物側にまとめる)
     const pois = [];
     const seen = [];
-    const addPoi = (lngLat, tags) => {
+    const addPoi = (lngLat, tags, size = 0) => {
       const kind = poiKind(tags);
       if (!kind) return;
-      const name = tags['name:ja'] || tags.name || tags['name:en'] || '';
-      if (!name && !/^(lift|toilet|firstaid)$/.test(kind)) return; // 名前の無い駐車場などは出さない
+      let name = tags['name:ja'] || tags.name || tags['name:en'] || '';
+      if (kind === 'lift') {
+        // 乗り場・降り場の多くは名前が無いので、端がすぐ近くにあるリフトの名前を使う
+        name ||= lifts.find((l) => l.ends.some((p) => distance(p, lngLat) < 40))?.name || '';
+        if (!name || /跡$/.test(name)) return;
+      }
+      if (!name && !/^(toilet|firstaid)$/.test(kind)) return; // 名前の無い駐車場などは出さない
       if (seen.some((s) => s.name === name && name && distance(s.lngLat, lngLat) < 150)) return;
       seen.push({ name, lngLat });
-      pois.push({ lngLat, kind, name });
+      pois.push({ lngLat, kind, name, size });
     };
-    for (const b of buildings) addPoi(centroidOf(b.outer), b.tags);
+    for (const b of buildings) addPoi(centroidOf(b.outer), b.tags, Math.abs(ringArea(b.outer)));
     for (const el of elements) if (el.type === 'node') addPoi([el.lon, el.lat], el.tags || {});
 
     const overrides = resort.buildingOverrides || [];
@@ -147,18 +156,21 @@ const buildings3d = (() => {
   function poiKind(tags) {
     if (tags.aerialway === 'station') return 'lift';
     if (/^(restaurant|cafe|fast_food|food_court|bar|pub)$/.test(tags.amenity)) return 'food';
-    if (/^(hotel|guest_house|hostel|chalet|alpine_hut)$/.test(tags.tourism) || /^(hotel|hostel)$/.test(tags.building)) return 'hotel';
+    if (tags.tourism === 'hotel' || tags.building === 'hotel') return 'hotel';
+    if (/^(guest_house|hostel|chalet|alpine_hut)$/.test(tags.tourism) || tags.building === 'hostel') return 'lodge';
     if (tags.amenity === 'public_bath' || tags.building === 'bath') return 'onsen';
     if (tags.amenity === 'toilets') return 'toilet';
     if (/^(first_aid|clinic)$/.test(tags.amenity)) return 'firstaid';
-    if (tags.amenity === 'information' || tags.tourism === 'information') return 'info';
+    // 案内所だけ (道標・案内板・「立入禁止」の看板などは出さない)
+    if (tags.amenity === 'information') return 'info';
+    if (tags.tourism === 'information' && /^(office|visitor_centre|)$/.test(tags.information || '')) return 'info';
     if (tags.shop || tags.building === 'retail') return 'shop';
     if (tags.amenity === 'parking') return 'parking';
     return null;
   }
 
   const POI_ICONS = {
-    lift: '🚡', food: '🍴', hotel: '🏨', onsen: '♨️', toilet: '🚻', firstaid: '⛑️', info: 'ℹ️', shop: '🛍️', parking: '🅿️',
+    lift: '🚡', food: '🍴', hotel: '🏨', lodge: '🏡', onsen: '♨️', toilet: '🚻', firstaid: '⛑️', info: 'ℹ️', shop: '🛍️', parking: '🅿️',
   };
 
   function centroidOf(ring) {
@@ -346,7 +358,7 @@ const buildings3d = (() => {
     const rectangular = area / box.area > 0.82 && !b.inners.length;
     if (!roofShape) {
       const r = hash01(b.id);
-      if (kind === 'roof' || kind === 'carport') roofShape = 'flat';
+      if (OPEN_KINDS.test(kind)) roofShape = 'flat';
       else if (area < 600 && !(kind === 'hotel' || kind === 'apartments' || kind === 'retail')) {
         roofShape = r < 0.6 ? 'gabled' : 'hipped';
       } else roofShape = 'flat';
@@ -360,7 +372,7 @@ const buildings3d = (() => {
     }
 
     let height = ov.height ?? parseLength(t.height);
-    if (height == null) height = kind === 'roof' || kind === 'carport' ? 4 : levels * levelHeight + roofHeight;
+    if (height == null) height = OPEN_KINDS.test(kind) ? 4 : levels * levelHeight + roofHeight;
     height = Math.max(height, minHeight + 1);
 
     // 斜面の建物は、上側の地面から見ても埋まらないよう少し高めの位置を基準にする
@@ -368,13 +380,13 @@ const buildings3d = (() => {
     const ground = ref * exag;
     const top = Math.max(ground + height, g.max * exag + 2.5 + roofHeight);
     const wallTop = top - roofHeight;
-    const base = minHeight > 0 ? ground + minHeight : g.min * exag - BURY;
+    const base = OPEN_KINDS.test(kind) ? wallTop - 0.6 : minHeight > 0 ? ground + minHeight : g.min * exag - BURY;
 
     const r1 = hash01(b.id + 7);
     const r2 = hash01(b.id + 13);
     const wall = t['building:colour'] || ov.color || (kind === 'hotel' ? '#ece6da' : WALL_COLORS[Math.floor(r1 * WALL_COLORS.length)]);
     const roof = season === 'winter' ? SNOW_ROOF : t['roof:colour'] || ROOF_COLORS[Math.floor(r2 * ROOF_COLORS.length)];
-    const windows = !SMALL_KINDS.test(kind) && kind !== 'roof' && kind !== 'carport';
+    const windows = !SMALL_KINDS.test(kind) && !OPEN_KINDS.test(kind) && kind !== 'greenhouse';
     // 窓の段: 基準の地面から1階ずつ (地面より下の段も地下階として同じ模様)
     return { box, roofShape, roofHeight, wallTop, base, ground, levelHeight, wall, roof, windows, across: t['roof:orientation'] === 'across' };
   }
@@ -384,8 +396,9 @@ const buildings3d = (() => {
     return { pos: [], nor: [], col: [], uv: [] };
   }
 
-  function pushTri(buf, a, b, c, color, uvs) {
-    // 面の向きは法線で決める (両面描画なので巻き方向は気にしない)
+  // 屋根などの三角形。上向き (垂直な面は center から見て外向き) になるよう、頂点の順番と法線をそろえる。
+  // 順番が逆だと three.js が裏面とみなして法線を反転し、日の当たる屋根が暗くなってしまう
+  function pushTri(buf, a, b, c, color, center) {
     const ux = b[0] - a[0];
     const uy = b[1] - a[1];
     const uz = b[2] - a[2];
@@ -399,17 +412,18 @@ const buildings3d = (() => {
     nx /= len;
     ny /= len;
     nz /= len;
-    if (ny < -0.01) {
+    const vertical = Math.abs(ny) < 0.01 && center;
+    const inward = vertical ? nx * (a[0] - center[0]) + nz * (a[2] - center[2]) < 0 : ny < 0;
+    if (inward) {
       nx = -nx;
       ny = -ny;
       nz = -nz;
     }
-    for (const [i, p] of [a, b, c].entries()) {
+    for (const p of inward ? [a, c, b] : [a, b, c]) {
       buf.pos.push(p[0], p[1], p[2]);
       buf.nor.push(nx, ny, nz);
       buf.col.push(color.r, color.g, color.b);
-      const uv = uvs ? uvs[i] : [0.02, 0.02];
-      buf.uv.push(uv[0], uv[1]);
+      buf.uv.push(0.02, 0.02); // 窓の無い白い部分
     }
   }
 
@@ -501,6 +515,7 @@ const buildings3d = (() => {
     const c3 = at(maxU, maxV, y0);
     const c4 = at(minU, maxV, y0);
     const halfD = (maxV - minV) / 2;
+    const center = at((minU + maxU) / 2, midV, y0);
 
     if (s.roofShape === 'pyramidal' || s.roofShape === 'dome') {
       const apex = at((minU + maxU) / 2, midV, y1);
@@ -512,8 +527,8 @@ const buildings3d = (() => {
       const h4 = at(minU, maxV, y1);
       pushTri(roofs, c1, c2, h3, roofColor);
       pushTri(roofs, c1, h3, h4, roofColor);
-      pushTri(walls, at(minU, minV, y0), at(minU, maxV, y0), h4, wallColor);
-      pushTri(walls, at(maxU, minV, y0), at(maxU, maxV, y0), h3, wallColor);
+      pushTri(walls, at(minU, minV, y0), at(minU, maxV, y0), h4, wallColor, center);
+      pushTri(walls, at(maxU, minV, y0), at(maxU, maxV, y0), h3, wallColor, center);
       return;
     }
     // 切妻 (gabled) と寄棟 (hipped など)
@@ -526,8 +541,8 @@ const buildings3d = (() => {
     pushTri(roofs, c4, r2, r1, roofColor);
     if (s.roofShape === 'gabled') {
       // 妻側の三角の壁 (軒の位置まで)
-      pushTri(walls, c1, c4, r1, wallColor);
-      pushTri(walls, c2, c3, r2, wallColor);
+      pushTri(walls, c1, c4, r1, wallColor, center);
+      pushTri(walls, c2, c3, r2, wallColor, center);
     } else {
       pushTri(roofs, c1, c4, r1, roofColor);
       pushTri(roofs, c2, c3, r2, roofColor);
@@ -632,82 +647,111 @@ const buildings3d = (() => {
 
   // ------------------------------------------------------------------ 施設のラベル
 
-  function clearPois() {
-    for (const m of poiMarkers) m.remove();
-    poiMarkers = [];
+  const POI_PRIORITY = ['lift', 'onsen', 'food', 'hotel', 'info', 'firstaid', 'toilet', 'lodge', 'shop', 'parking'];
+  const POI_MAX = 40;
+  let pois = []; // 大事な順
+  const poiMarkers = new Map(); // 表示中のもの (施設 → Marker)
+
+  function setPois(list) {
+    for (const m of poiMarkers.values()) m.remove();
+    poiMarkers.clear();
+    pois = list.sort((a, b) => POI_PRIORITY.indexOf(a.kind) - POI_PRIORITY.indexOf(b.kind) || b.size - a.size);
+    updatePois();
   }
 
-  function renderPois(pois) {
-    clearPois();
-    for (const p of pois) {
-      const el = document.createElement('div');
-      el.className = `poi-marker poi-${p.kind}`;
-      el.innerHTML = '<span class="poi-icon"></span><span class="poi-name"></span>';
-      el.children[0].textContent = POI_ICONS[p.kind];
-      el.children[1].textContent = p.name;
-      el.title = p.name;
-      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(p.lngLat).addTo(map);
-      marker._poiKind = p.kind;
-      poiMarkers.push(marker);
+  function makePoiMarker(p) {
+    const el = document.createElement('div');
+    el.className = `poi-marker poi-${p.kind}`;
+    el.innerHTML = '<span class="poi-icon"></span><span class="poi-name"></span>';
+    el.children[0].textContent = POI_ICONS[p.kind];
+    el.children[1].textContent = p.name;
+    return new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(p.lngLat).addTo(map);
+  }
+
+  // 施設は数百件あるので、画面内の近いものだけを大事な順に置き、重なるものは出さない
+  function updatePois() {
+    const zoom = map.getZoom();
+    const show = zoom >= POI_MIN_ZOOM && pois.length > 0;
+    document.body.classList.toggle('show-pois', show);
+    if (document.body.classList.contains('hide-area-labels')) return; // フライト中などは隠れている
+    const keep = new Set();
+    if (show) {
+      const { clientWidth: w, clientHeight: h } = map.getContainer();
+      const c = map.getCenter();
+      const reach = 3000 * 2 ** (15 - zoom);
+      const placed = [];
+      for (const p of pois) {
+        if (keep.size >= POI_MAX) break;
+        if (distance(p.lngLat, [c.lng, c.lat]) > reach) continue;
+        const { x, y } = map.project(p.lngLat);
+        if (x < 0 || x > w || y < 0 || y > h) continue;
+        const half = 16 + [...p.name].reduce((n, ch) => n + (ch > '\u00ff' ? 5.5 : 3.2), 0); // 文字数からの幅の目安
+        const box = [x - half, y - 25, x + half, y];
+        if (placed.some((q) => box[0] < q[2] && box[2] > q[0] && box[1] < q[3] && box[3] > q[1])) continue;
+        placed.push(box);
+        keep.add(p);
+      }
     }
-    updatePoiVisibility();
-  }
-
-  // 大事な施設から順に置き、先に置いたラベルと重なるものは隠す
-  const POI_PRIORITY = ['lift', 'food', 'onsen', 'hotel', 'info', 'firstaid', 'toilet', 'shop', 'parking'];
-  function declutterPois() {
-    if (!document.body.classList.contains('show-pois')) return;
-    const placed = [];
-    const order = [...poiMarkers].sort(
-      (a, b) => POI_PRIORITY.indexOf(a._poiKind) - POI_PRIORITY.indexOf(b._poiKind),
-    );
-    for (const m of order) {
-      const p = map.project(m.getLngLat());
-      const w = m.getElement().offsetWidth || 80;
-      const box = [p.x - w / 2, p.y - 24, p.x + w / 2, p.y];
-      const hit = placed.some((q) => box[0] < q[2] && box[2] > q[0] && box[1] < q[3] && box[3] > q[1]);
-      m.getElement().classList.toggle('poi-hidden', hit);
-      if (!hit) placed.push(box);
+    for (const [p, m] of poiMarkers) {
+      if (keep.has(p)) continue;
+      m.remove();
+      poiMarkers.delete(p);
     }
+    for (const p of keep) if (!poiMarkers.has(p)) poiMarkers.set(p, makePoiMarker(p));
   }
 
-  function updatePoiVisibility() {
-    document.body.classList.toggle('show-pois', map.getZoom() >= POI_MIN_ZOOM);
-    declutterPois();
-  }
-  map.on('moveend', updatePoiVisibility);
-  map.on('zoomend', updatePoiVisibility);
+  // フライト中は毎フレーム moveend が来るので間引く
+  let poiTimer = 0;
+  map.on('moveend', () => {
+    poiTimer ||= setTimeout(() => {
+      poiTimer = 0;
+      updatePois();
+    }, 150);
+  });
 
   // ------------------------------------------------------------------ 公開する操作
 
   async function load(resort) {
     const my = ++token;
-    clearPois();
+    setPois([]);
     state = null;
     rebuild();
     if (!resort.buildings) return;
     let data;
+    let osm;
     try {
-      [data] = await Promise.all([fetchBundled(resort.id), loadThree()]);
+      [data, osm] = await Promise.all([fetchBundled(resort.id), fetchBundledData(resort.id), loadThree()]);
     } catch (e) {
       console.warn('建物の表示を準備できませんでした', e);
       return;
     }
     if (my !== token || !data?.elements?.length) return;
     origin = resort.center;
-    const parsed = parse(data.elements, resort);
+    const lifts = (osm?.elements || [])
+      .filter((el) => el.tags?.aerialway && (el.tags['name:ja'] || el.tags.name) && el.geometry?.length > 1)
+      .map((el) => ({
+        name: el.tags['name:ja'] || el.tags.name,
+        ends: [el.geometry[0], el.geometry.at(-1)].map((p) => [p.lon, p.lat]),
+      }));
+    const parsed = parse(data.elements, resort, lifts);
     state = { resort, parsed, ground: null };
     ensureLayer();
-    renderPois(parsed.pois);
+    setPois(parsed.pois);
     const ground = await groundOf(parsed.buildings);
     if (my !== token) return;
     state.ground = ground;
     rebuild();
   }
 
+  let refreshTimer = 0;
+
   return {
     load,
-    refresh: rebuild, // 地形の誇張を変えたとき
+    // 地形の誇張を変えたとき (スライダーを動かしている間は作り直さない)
+    refresh() {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(rebuild, 120);
+    },
     setSeason(name) {
       season = name;
       rebuild();

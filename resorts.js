@@ -18,6 +18,8 @@ window.RESORTS = [
     center: [137.82, 36.68],
     bbox: [36.54, 137.73, 36.82, 137.91],
     buildings: true, // 建物を立体表示する (data/hakuba-buildings.js)
+    // OSM に高さが無い主な建物の補正 (名前と照合)。階数は宿泊・会場案内サイトの記載による
+    buildingOverrides: [{ match: /白馬東急ホテル/, levels: 5 }],
     areas: [
       { name: '白馬コルチナスキー場', match: /コルチナ|cortina/i, center: [137.882, 36.779] },
       { name: '白馬乗鞍温泉スキー場', match: /乗鞍|norikura/i, center: [137.87, 36.77] },
@@ -44,6 +46,13 @@ window.RESORTS = [
     center: [140.68, 42.87],
     bbox: [42.83, 140.6, 42.91, 140.74],
     buildings: true, // 建物を立体表示する (data/niseko-buildings.js)
+    // OSM に高さが無い主な建物の補正 (名前と照合)。階数は宿泊・会場案内サイトの記載による
+    buildingOverrides: [
+      { match: /Hilton Niseko Village/, levels: 16 }, // 18階とする案内もある
+      { match: /パークハイアット/, levels: 9 },
+      { match: /Hinode Hills/, levels: 6 },
+      { match: /Green Leaf/, levels: 5 },
+    ],
     areas: [
       // OSM ではユナイテッドの4スキー場が1つの範囲にまとまっているので、リフト名で振り分ける
       { name: 'ニセコHANAZONOリゾート', match: /花園|hanazono/i, center: [140.69, 42.885], lifts: /花園|hanazono/i },
