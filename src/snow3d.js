@@ -13,7 +13,7 @@ const snow3d = (() => {
   const HALF = 30; // 中心から端までの点の数
   const SIZE = HALF * 2 + 1;
   const SHIFT = 12; // カメラがこれだけ動いたら作り直す (m)
-  const WIDTH = 18; // コースの中心線から圧雪の端まで (m)
+  const WIDTH = 18; // コースの中心線から圧雪の端まで (m)。地図に描く白い帯 (runs-snow) と同じ幅
   const BIN = 64; // コースの線を探すためのマス目 (m)
   const UNGROOMED = /mogul|backcountry|^no$/;
 
@@ -133,7 +133,7 @@ const snow3d = (() => {
           vec2 g = vPos.xz;
           float footprint = max(length(dFdx(g)), length(dFdy(g))); // 1 画素が地面で何 m か
           float s = vPiste.x;
-          float groomed = vPiste.y * (1.0 - smoothstep(${WIDTH - 5}.0, ${WIDTH}.0, abs(s)));
+          float groomed = vPiste.y * (1.0 - smoothstep(${WIDTH - 10}.0, ${WIDTH - 2}.0, abs(s)));
 
           // ゆるい波: 太陽と反対を向いた面が暗くなる
           vec2 slope = vec2(0.0);

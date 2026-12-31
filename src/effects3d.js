@@ -21,9 +21,33 @@ const effects3d = (() => {
         transparent: true,
         depthWrite: false,
         side: THREE.BackSide,
-        uniforms: { color: { value: new THREE.Color() }, alpha: { value: 0 } },
-        vertexShader: `void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); if (gl_Position.w > 0.0) ${KEEP_FAR} }`,
-        fragmentShader: 'uniform vec3 color; uniform float alpha; void main() { gl_FragColor = vec4(color, alpha); }',
+        uniforms: { color: { value: new THREE.Color() }, alpha: { value: 0 }, inner: { value: (SHELLS[i - 1] ?? 0) / r }, seed: { value: i * 5.588 } },
+        // 球と地形の境目が縞に見えないよう、球の半径を画素ごとに、1つ内側の球までの間でばらつかせる
+        vertexShader: `
+          varying vec2 vClip;
+          varying float vEye;
+          void main() {
+            mat4 m = projectionMatrix * modelViewMatrix;
+            vec4 center = m * vec4(0.0, 0.0, 0.0, 1.0); // 球の中心 = カメラ
+            gl_Position = m * vec4(position, 1.0);
+            vClip = vec2(gl_Position.z - center.z, gl_Position.w);
+            vEye = center.z;
+            if (gl_Position.w > 0.0) ${KEEP_FAR}
+          }`,
+        fragmentShader: `
+          uniform vec3 color;
+          uniform float alpha;
+          uniform float inner;
+          uniform float seed;
+          varying vec2 vClip;
+          varying float vEye;
+          void main() {
+            float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + seed, vec2(0.06711056, 0.00583715))));
+            float k = mix(max(inner, 0.02), 1.0, noise);
+            float z = (vClip.x + vEye / k) / vClip.y;
+            gl_FragDepth = clamp(z * 0.5 + 0.5, 0.0, 0.999995);
+            gl_FragColor = vec4(color, alpha);
+          }`,
       });
       const mesh = new THREE.Mesh(sphere, material);
       mesh.frustumCulled = false;

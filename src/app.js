@@ -690,6 +690,8 @@ const map = new maplibregl.Map({
     version: 8,
     glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
     sky: atmosphere.describe(scenery).sky,
+    // 色は一度で切り替える。徐々に変えると、途中の色のまま地形に焼き付いて残ることがある
+    transition: { duration: 0, delay: 0 },
     sources: {
       photo: {
         type: 'raster',
