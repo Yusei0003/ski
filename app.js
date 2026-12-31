@@ -1564,6 +1564,7 @@ async function startPathTour(item) {
       heading,
       groundHere,
       isLift,
+      cable: isLift ? (p) => buildings3d.cableAt(coords, p) : null,
       ahead: (m) => path.at(d + m),
       ground,
     });
@@ -1625,10 +1626,27 @@ function adjustTilt(delta) {
   freeLook.tilt = clamp(freeLook.tilt + delta, FREE_LOOK_LIMITS.tilt);
 }
 
-function cameraFor(mode, { pos, heading, groundHere, isLift, ahead, ground }) {
+const SEAT_DROP = 2.6; // ワイヤーから乗っている人の目までの高さ (m)
+
+function cameraFor(mode, { pos, heading, groundHere, isLift, cable, ahead, ground }) {
   const m = CAMERA_MODES[mode];
   const exag = Number(exagInput.value);
   const tilt = freeLook.tilt;
+  const rope = mode === 'pov' && cable?.(pos);
+  if (rope) {
+    // リフトの一人称: 右側のワイヤーの下に座り、ワイヤーに沿って進む
+    const lookDist = Math.max(20, 120 * freeLook.distScale * (tilt < 0 ? 1 + tilt : 1));
+    const straight = freeLook.yaw === 0 && tilt >= 0;
+    const lookCenter = straight ? ahead(lookDist) : destination(pos, heading + freeLook.yaw, lookDist);
+    const seatAlt = rope.alt - SEAT_DROP;
+    const lookAlt = straight ? cable(lookCenter).alt - SEAT_DROP - 2 : ground(lookCenter, groundHere) + 6;
+    return {
+      camPos: destination(pos, heading + 90, rope.half),
+      camAlt: seatAlt + (freeLook.heightScale - 1) * 12 * exag,
+      lookPos: straight ? destination(lookCenter, heading + 90, rope.half) : lookCenter,
+      lookAlt: lookAlt + Math.max(0, tilt) * lookDist * 0.8,
+    };
+  }
   if (mode === 'pov') {
     // 自分の目線: 進行方向の先を見る (リフトはワイヤーの高さ)。距離の倍率は見る先の遠さに使う
     const eye = (isLift ? 12 : m.height) * freeLook.heightScale;

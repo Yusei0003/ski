@@ -6,6 +6,7 @@
 //   地面 … 国土地理院の標高タイル (地形の表示と同じ dem_png z14) を直接読んで、建物ごとの地面の高さを求める
 //   屋根 … roof:shape があればそれ、無ければ小さい建物は切妻・寄棟、大きい建物は平屋根。冬は雪が積もった色
 // 施設 (リフト乗り場・レストラン・ホテルなど) は名前付きのラベルを出す。
+// リフトのワイヤーと支柱 (lifts3d.js) も、ここで同じ画面に描く。
 // app.js の map / current / GSI_DEM_URL などを使う。
 // ---------------------------------------------------------------------------
 
@@ -14,6 +15,7 @@ const DEM_ZOOM = 14;
 const BURY = 15; // 地形の細かい凸凹で建物が浮かないよう、壁を地面の下まで伸ばす (m)
 const EAVE = 0.5; // 傾斜屋根の軒の出 (m)
 const POI_MIN_ZOOM = 14.5;
+const LIFT_MIN_ZOOM = 13;
 
 const buildings3d = (() => {
   let THREE = null;
@@ -24,6 +26,8 @@ const buildings3d = (() => {
   let mesh = null; // 現在のエリアの建物 (THREE.Group)
   let origin = null; // ローカル座標 (m) の原点 [経度, 緯度]
   let state = null; // { resort, parsed, ground }
+  let liftData = null; // 地面の高さまで調べたリフト (lifts3d.prepare の結果)
+  let liftMesh = null; // lifts3d.build の結果
   let season = 'winter';
   let token = 0;
 
@@ -588,6 +592,7 @@ const buildings3d = (() => {
       mesh.traverse((o) => o.geometry?.dispose());
       mesh = null;
     }
+    rebuildLifts();
     if (!state?.ground) {
       map.triggerRepaint();
       return;
@@ -614,6 +619,25 @@ const buildings3d = (() => {
     map.triggerRepaint();
   }
 
+  function rebuildLifts() {
+    if (liftMesh) {
+      scene.remove(liftMesh.group);
+      liftMesh.group.traverse((o) => {
+        o.geometry?.dispose();
+        o.material?.dispose();
+      });
+      liftMesh = null;
+    }
+    if (liftData?.length) {
+      const exag = map.getTerrain()?.exaggeration ?? 1;
+      liftMesh = lifts3d.build(THREE, liftData, makeProjector(origin), exag, season === 'winter');
+      scene.add(liftMesh.group);
+    }
+    // 立体のワイヤーが見える距離では、地面の線は影のように薄くする
+    const opacity = liftMesh ? ['interpolate', ['linear'], ['zoom'], 14, 1, 15.5, 0.3] : 1;
+    for (const id of ['lifts', 'lifts-dash']) map.setPaintProperty(id, 'line-opacity', opacity);
+  }
+
   // ------------------------------------------------------------------ 地図への重ね方
 
   const layer = {
@@ -632,7 +656,18 @@ const buildings3d = (() => {
       rebuild();
     },
     render(gl, args) {
-      if (!mesh || map.getZoom() < 11.5) return;
+      const zoom = map.getZoom();
+      if (!(mesh || liftMesh) || zoom < 11.5) return;
+      if (liftMesh) {
+        liftMesh.group.visible = zoom > LIFT_MIN_ZOOM;
+        const { clientWidth, clientHeight } = map.getContainer();
+        const perMeter = map.transform.cameraToCenterDistance * 512 * 2 ** zoom * maplibregl.MercatorCoordinate.fromLngLat(origin).meterInMercatorCoordinateUnits();
+        for (const { material } of liftMesh.lines) {
+          material.uniforms.viewport.value.set(clientWidth, clientHeight);
+          material.uniforms.perMeter.value = perMeter;
+          material.uniforms.fade.value = Math.min(1, zoom - LIFT_MIN_ZOOM);
+        }
+      }
       const vp = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix);
       const model = new THREE.Matrix4().fromArray(map.transform.getMatrixForModel(origin, 0));
       camera.projectionMatrix = vp.multiply(model);
@@ -715,18 +750,26 @@ const buildings3d = (() => {
     const my = ++token;
     setPois([]);
     state = null;
+    liftData = null;
     rebuild();
-    if (!resort.buildings) return;
     let data;
     let osm;
     try {
-      [data, osm] = await Promise.all([fetchBundled(resort.id), fetchBundledData(resort.id), loadThree()]);
+      [data, osm] = await Promise.all([resort.buildings ? fetchBundled(resort.id) : null, fetchBundledData(resort.id), loadThree()]);
     } catch (e) {
-      console.warn('建物の表示を準備できませんでした', e);
+      console.warn('立体表示を準備できませんでした', e);
       return;
     }
-    if (my !== token || !data?.elements?.length) return;
+    if (my !== token) return;
     origin = resort.center;
+    ensureLayer();
+    lifts3d.prepare(osm?.elements || [], elevations).then((prepared) => {
+      if (my !== token) return;
+      liftData = prepared;
+      rebuildLifts();
+      map.triggerRepaint();
+    });
+    if (!data?.elements?.length) return;
     const lifts = (osm?.elements || [])
       .filter((el) => el.tags?.aerialway && (el.tags['name:ja'] || el.tags.name) && el.geometry?.length > 1)
       .map((el) => ({
@@ -735,7 +778,6 @@ const buildings3d = (() => {
       }));
     const parsed = parse(data.elements, resort, lifts);
     state = { resort, parsed, ground: null };
-    ensureLayer();
     setPois(parsed.pois);
     const ground = await groundOf(parsed.buildings);
     if (my !== token) return;
@@ -755,6 +797,12 @@ const buildings3d = (() => {
     setSeason(name) {
       season = name;
       rebuild();
+    },
+    // リフトの線 coords の上の地点 lngLat での、ワイヤーの高さ { alt, half }。立体が無ければ null
+    cableAt: (coords, lngLat) => lifts3d.cableAt(liftMesh, coords, lngLat),
+    // 立体にしたリフト (支柱の高さ height は撮影時の確認用)
+    get lifts() {
+      return liftMesh ? liftMesh.profiles : [];
     },
     get count() {
       return state?.ground ? state.ground.filter(Boolean).length : 0;

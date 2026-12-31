@@ -2,6 +2,7 @@
 //   node scripts/screenshot.mjs <URL> <出力フォルダ> <撮影内容 JSON>
 // 撮影内容: [{ "name": "appi-base", "resort": "appi", "center": [経度, 緯度], "zoom": 16, "pitch": 60, "bearing": 0,
 //              "season": "winter", "width": 1280, "height": 800 }]
+//   "lifts": true … リフトの立体表示を待つ / "ride": "ビスタ" … その名前のリフトに乗車中の画面 (camera: pov・chase など, wait: 乗ってからの秒数)
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 
@@ -21,6 +22,7 @@ for (const s of shots) {
   await page.goto(`${base}/index.html?resort=${s.resort}`);
   await page.waitForFunction(() => /スキー場 \d+ か所/.test(document.querySelector('#status')?.textContent || ''), null, { timeout: 180000 });
   if (s.buildings) await page.waitForFunction(() => buildings3d.count > 0, null, { timeout: 120000 });
+  if (s.lifts) await page.waitForFunction(() => buildings3d.lifts.length > 0, null, { timeout: 120000 });
   if (s.season) await page.$eval(`[data-season=${s.season}]`, (b) => b.click());
   if (s.hidePanel) await page.evaluate(() => document.getElementById('panel').classList.add('collapsed'));
   await page.evaluate((s) => map.jumpTo({ center: s.center, zoom: s.zoom, pitch: s.pitch ?? 60, bearing: s.bearing ?? 0 }), s);
@@ -30,6 +32,23 @@ for (const s of shots) {
     await idle(page, 90000);
   }
   if (s.buildings) console.log(`  建物 ${await page.evaluate(() => buildings3d.count)} 棟`);
+  if (s.lifts) {
+    const log = await page.evaluate(() => buildings3d.lifts.map((l) => {
+      const h = l.height.slice(1, -1);
+      return { name: l.name, max: Math.round(Math.max(0, ...h)), over: h.filter((v) => v >= l.max - 0.1).length, n: h.length };
+    }));
+    console.log(`  リフト ${log.length} 本, 支柱 ${log.reduce((a, l) => a + l.n, 0)} 本`);
+    console.log(`  高い支柱: ${log.sort((a, b) => b.max - a.max).slice(0, 12).map((l) => `${l.name} ${l.max}m (上限 ${l.over}/${l.n})`).join(', ')}`);
+  }
+  if (s.ride) {
+    await page.evaluate((s) => [...document.querySelectorAll('#lifts li')].find((l) => l.textContent.includes(s.ride)).click(), s);
+    await page.waitForTimeout(8000);
+    await idle(page, 60000);
+    await page.evaluate((s) => { setCameraMode(s.camera || 'pov'); document.querySelector('.go').click(); }, s);
+    await page.waitForTimeout((s.wait || 20) * 1000);
+    await page.evaluate(() => tour?.kind === 'path' && !tour.paused && togglePause());
+    await page.waitForTimeout(15000);
+  }
   await page.screenshot({ path: `${outDir}/${s.name}.png` });
   await page.close();
 }
