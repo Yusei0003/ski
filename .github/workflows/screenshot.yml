@@ -48,4 +48,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "画面の撮影 ($(date -u +%Y-%m-%dT%H:%M))"
+          git pull --rebase # 撮影中に別の変更が入っていても保存できるようにする
           git push
