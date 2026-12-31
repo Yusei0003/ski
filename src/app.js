@@ -1877,8 +1877,8 @@ function setCameraMode(mode) {
 
 // 一人称では足元の線がとても太く見えて雪面を隠すので、滑走・乗車中だけ線を細く薄くする
 const RIDE_LINES = {
-  highlight: { 'line-width': 1.6, 'line-opacity': 0.45, 'line-blur': 0.4 },
-  runs: { 'line-width': 1.2, 'line-opacity': 0.6 },
+  highlight: { 'line-width': 1.2, 'line-opacity': 0.4, 'line-blur': 0.4 },
+  runs: { 'line-width': 0.8, 'line-opacity': 0.35 },
   'runs-casing': { 'line-opacity': 0 },
   lifts: { 'line-width': 1.2 },
   'lifts-dash': { 'line-width': 0.7 },
