@@ -409,7 +409,7 @@ body.hide-area-labels .area-label { display: none; }
   #info {
     top: 8px;
     left: 8px;
-    right: 8px;
+    right: 50px; /* 右上の地図のボタンをよける */
     width: auto;
     max-height: 42%;
   }
