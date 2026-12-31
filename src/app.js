@@ -25,7 +25,7 @@ const DIFFICULTY = {
   expert: { label: '上級', color: '#111111', rank: 4 },
   extreme: { label: '上級', color: '#111111', rank: 5 },
   freeride: { label: '非圧雪', color: '#f08a00', rank: 6 },
-  park: { label: 'パーク', color: '#8e24aa', rank: 6.5 }, // OSM には無い値。resorts.js の park.lines に付ける
+  park: { label: 'パーク', color: '#8e24aa', rank: 6.5 }, // OSM には無い値。parks.js の lines に付ける
 };
 const UNKNOWN_DIFFICULTY = { label: '不明', color: '#7a8796', rank: 7 };
 
@@ -247,14 +247,28 @@ const withNewLifts = ({ newLifts = [] }) =>
     geometry: line.map(([lon, lat]) => ({ lat, lon })),
   }));
 
-// スノーパークのキッカーを飛ぶ線を、コースとして足す (resorts.js の park.lines)
+// スノーパークのキッカーを飛ぶ線を、コースとして足す (parks.js の lines)
 const withParkLines = ({ park }) =>
-  (park?.lines || []).map(({ name, line }, i) => ({
+  (park?.lines || []).map(({ name, line, curve, note = park.note }, i) => ({
     type: 'way',
     id: -1001 - i,
-    tags: { 'piste:type': 'downhill', 'piste:difficulty': 'park', name, 'name:ja': name, description: park.note },
-    geometry: line.map(([lon, lat]) => ({ lat, lon })),
+    tags: { 'piste:type': 'downhill', 'piste:difficulty': 'park', name, 'name:ja': name, description: note },
+    geometry: (curve ? smoothLine(line) : line).map(([lon, lat]) => ({ lat, lon })),
+    bed: curve && [line[0], ...line.slice(1).map((p, k) => [0, 1].map((n) => (p[n] + line[k][n]) / 2)), line.at(-1)], // 左右の振れをならした線
   }));
+
+// 折れ線の点を通る、なめらかな曲線 (Catmull-Rom)。点の間を 6 つに分ける
+function smoothLine(points) {
+  const out = [points[0]];
+  for (let i = 1; i < points.length; i++) {
+    const [a, b, c, d] = [points[i - 2] || points[i - 1], points[i - 1], points[i], points[i + 1] || points[i]];
+    for (let k = 1; k <= 6; k++) {
+      const t = k / 6;
+      out.push([0, 1].map((n) => b[n] + 0.5 * t * (c[n] - a[n] + t * (2 * a[n] - 5 * b[n] + 4 * c[n] - d[n] + t * (3 * (b[n] - c[n]) + d[n] - a[n])))));
+    }
+  }
+  return out;
+}
 
 // 今は動いていないリフトを除き、架け替えられたリフトの名前などを直す (resorts.js の closedLifts / renewedLifts)。
 // コースの線のつなぎ替え (courseFixes) もここで行う。
@@ -496,8 +510,11 @@ function toFeatures(osm) {
         grooming: tags['piste:grooming'] || '',
         lit: tags['piste:lit'] || tags.lit || '',
         description: tags.description || '',
+        winding: !!el.bed,
       },
     });
+    // 小刻みに曲がる線は、太い雪の帯が乱れるので、帯だけならした線に沿わせる
+    if (el.bed) features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: el.bed }, properties: { kind: 'run-bed' } });
   }
   return features;
 }
@@ -812,7 +829,7 @@ const map = new maplibregl.Map({
         id: 'runs-snow',
         type: 'line',
         source: 'ski',
-        filter: ['==', ['get', 'kind'], 'run'],
+        filter: ['any', ['==', ['get', 'kind'], 'run-bed'], ['all', ['==', ['get', 'kind'], 'run'], ['!', ['get', 'winding']]]],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#ffffff',
@@ -1575,7 +1592,7 @@ function describe(item, a) {
       .map((d) => `${(DIFFICULTY[d.difficulty] || UNKNOWN_DIFFICULTY).label} ${formatLength(d.length)}`);
     return `${courseNames(item.parts).length > 1 ? 'コースをつないで' : ''}全長${len}・標高差約${drop}mを一気に滑ります。内訳は${share.join('・')}。`;
   }
-  if (item.difficulty === 'park') return `スノーパークのキッカーを順に飛ぶライン。全長${len}・標高差約${drop}m。`;
+  if (item.difficulty === 'park') return `スノーパークのアイテムを順に滑るライン。全長${len}・標高差約${drop}m。`;
   const level = {
     novice: '初心者向け',
     easy: '初級者向け',

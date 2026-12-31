@@ -910,7 +910,7 @@ const buildings3d = (() => {
       map.triggerRepaint();
     });
     const showForest = async (buildings) => {
-      const prepared = await trees3d.prepare(resort.id, osm?.elements || [], buildings);
+      const prepared = await trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort)], buildings);
       if (prepared && my === token) setForest(trees3d.create(THREE, prepared, origin, elevationsAt));
     };
     const forestFailed = (e) => console.warn('木を表示できませんでした', e);

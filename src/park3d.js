@@ -1,11 +1,13 @@
 // ---------------------------------------------------------------------------
 // スノーパーク (キッカー・ボックス・レールなど) の立体表示 (冬だけ)
 //
-// 場所と種類は src/resorts.js の park.items に書く (公式の配置図をもとにする)。
+// 場所と種類は src/parks.js の items に書く (公式の配置図などをもとにする)。
 //   { type, size, name, at: [経度, 緯度] (アイテムの中心), heading: 滑る向き (北から時計回りの度) }
-//   size … キッカーは飛び出し口から着地の斜面までの長さ、ボックス・レールは全長 (m)
+//   type … 下の SHAPES のどれか
+//   size … キッカーは飛び出し口から着地の斜面までの長さ、ほかは全長 (m)
+//   side … バンクの壁が、滑る人の右 (1) か左 (-1) か / count … ウェーブの山の数
 // 高さや幅は公開されていないので、size から決めた標準的な形にする。
-// キッカーの真ん中を通るコースでは、滑るときに踏み切って飛ぶ (hopAlong)。
+// キッカーの真ん中を通るコースでは、滑るときに踏み切って飛び、ウェーブなどはその上を通る (hopAlong)。
 // 描画は buildings.js が受け持つ。
 // ---------------------------------------------------------------------------
 
@@ -43,8 +45,9 @@ const park3d = (() => {
   }
 
   // 雪の山: ss と ts の格子の上に、高さ heightOf(s, t) の面を張る
-  function mound(shape, ss, ts, heightOf, colorOf = () => SNOW) {
-    const at = (s, t) => {
+  function mound(shape, ss, ts, heightOf, colorOf = () => SNOW, bend = (s, t) => [s, t]) {
+    const at = (u, v) => {
+      const [s, t] = bend(u, v); // 弧に沿った格子のとき (バンク)
       const h = heightOf(s, t);
       return [s, t, h > 0.02 ? h : -BURY];
     };
@@ -77,17 +80,81 @@ const park3d = (() => {
       (s, t) => deckHeight(k, s) - Math.max(0, Math.abs(t) - half),
       (s, t) => (Math.abs(s - k.table) < 0.15 && Math.abs(t) < half ? DYE : SNOW),
     );
-    const slope = 0.5; // 踏み切り台の横の面の傾き
-    const rampTs = steps(-lip - k.top * slope - 0.3, lip + k.top * slope + 0.3, 0.4, [-lip, -lip + 0.2, lip - 0.2, lip]);
-    const height = (s, t) => rampHeight(k, s) - Math.max(0, Math.abs(t) - lip) / slope;
-    mound(shape, steps(-k.ramp, 0, 0.5, [-0.35]), rampTs, height, (s, t) =>
-      Math.abs(t) < lip && (s > -0.35 || (Math.abs(t) > lip - 0.2 && s > -k.ramp * 0.6)) ? DYE : SNOW,
+    lipped(shape, { ramp: k.ramp, half: lip, height: (s) => rampHeight(k, s) });
+  }
+
+  // 手前から上って、先端 (s = 0) で切り立つ雪の台
+  function lipped(shape, { ramp, half, height, slope = 0.5 }) {
+    const edge = half + height(0) * slope + 0.3; // slope: 横の面の傾き
+    const ts = steps(-edge, edge, 0.4, [-half, -half + 0.2, half - 0.2, half]);
+    const h = (s, t) => height(s) - Math.max(0, Math.abs(t) - half) / slope;
+    mound(shape, steps(-ramp, 0, 0.5, [-0.35]), ts, h, (s, t) =>
+      Math.abs(t) < half && (s > -0.35 || (Math.abs(t) > half - 0.2 && s > -ramp * 0.6)) ? DYE : SNOW,
     );
-    for (let j = 1; j < rampTs.length; j++) {
-      const [a, b] = [rampTs[j - 1], rampTs[j]].map((t) => [t, Math.max(-BURY, height(0, t))]);
+    for (let j = 1; j < ts.length; j++) {
+      const [a, b] = [ts[j - 1], ts[j]].map((t) => [t, Math.max(-BURY, h(0, t))]);
       shape.quad([0, a[0], a[1]], [0, a[0], -BURY], [0, b[0], -BURY], [0, b[0], b[1]], SNOW);
     }
   }
+
+  // 切り立った壁。上って当て込む
+  function wall(shape, size) {
+    const top = 1 + 0.25 * size;
+    lipped(shape, { ramp: size, half: 1 + 0.3 * size, height: (s) => top * Math.max(0, 1 + s / size) ** 2 });
+  }
+
+  // 上を滑って通る雪の山: アイテム → { ss, ts (格子), height(s, t), dye (色を付ける所) }
+  const RIDEABLE = {
+    // 山が続くウェーブ (ロール)
+    wave({ size, count = Math.max(2, Math.round(size / 7)) }) {
+      const top = Math.min(1.2, (0.11 * size) / count);
+      const half = 3;
+      return {
+        ss: steps(-size / 2, size / 2, Math.min(1, size / count / 8)),
+        ts: steps(-half - 2, half + 2, 1, [-half, half]),
+        height: (s, t) => (Math.abs(s) >= size / 2 ? 0 : (top * (1 - Math.cos((2 * Math.PI * count * (s + size / 2)) / size))) / 2) * Math.min(1, Math.max(0, (half + 2 - Math.abs(t)) / 2)),
+      };
+    },
+    // 上が平らな台 (テーブル)。踏み切り台は無い
+    table({ size }) {
+      const top = 0.5 + 0.1 * size;
+      const [up, down] = [2.5 * top + 1, 3.5 * top + 1];
+      const half = 2 + 0.2 * size;
+      const [from, to] = [-size / 2 - up, size / 2 + down];
+      return {
+        ss: steps(from, to, 0.6, [-size / 2, size / 2]),
+        ts: steps(-half - top * 1.5, half + top * 1.5, 0.6, [-half, half]),
+        height: (s, t) => Math.max(0, top * Math.min(1, (s - from) / up, (to - s) / down) - Math.max(0, Math.abs(t) - half) / 1.5),
+        dye: (s, t) => Math.abs(s - size / 2) < 0.3 && Math.abs(t) < half,
+      };
+    },
+    // 弧を描く土手 (バンク)。at が土手の真ん中で、滑る人はその内側を回る
+    bank({ size, side = 1 }) {
+      const r = size * 0.6;
+      const top = 0.6 + 0.06 * size;
+      const inside = 1.8 * top;
+      const reach = size / 2 / r;
+      const outside = 1.7;
+      const arc = steps(-size / 2, size / 2, 0.5);
+      return {
+        ss: [-r * Math.sin(reach) - 1, r * Math.sin(reach) + 1],
+        // 縁がギザギザにならないよう、格子を弧に沿わせる (左右どちらの向きでも、面の表裏がそろうように並べる)
+        us: side > 0 ? arc : arc.reverse(),
+        ts: steps(-inside, outside, 0.35, [0, 0.4]),
+        bend: (u, v) => [(r + v) * Math.sin(u / r), side * ((r + v) * Math.cos(u / r) - r)],
+        height(s, t) {
+          const y = t * side + r; // 弧の中心から
+          const across = Math.hypot(s, y) - r;
+          const end = Math.max(0, Math.min(1, ((1 - Math.abs(Math.atan2(s, y)) / reach) * size) / 5)); // 両端はなだらかに低くする
+          return top * end * end * (3 - 2 * end) * (across < 0 ? Math.max(0, 1 + across / inside) ** 1.5 : Math.max(0, 1 - Math.max(0, across - 0.4) / 1.3));
+        },
+      };
+    },
+  };
+  const ride = (shape, item) => {
+    const { ss, us = ss, ts, height, dye, bend } = RIDEABLE[item.type](item);
+    mound(shape, us, ts, height, dye && ((s, t) => (dye(s, t) ? DYE : SNOW)), bend);
+  };
 
   // 尾根のように両側から越えるスパイン。尾根は滑る向きに伸びる
   function spine(shape, size) {
@@ -135,10 +202,16 @@ const park3d = (() => {
     }
   };
 
-  // 箱形のボックス。途中から下るもの (フラットダウン) は bend で折れる
-  function box(shape, size) {
-    const half = 0.28;
-    const line = [[-size / 2, 0.6], [0, 0.6], [size / 2, 0.22]]; // [s, 上面の高さ]
+  // 横から見た形: [全長に対する位置 (-0.5〜0.5), 上面の高さ (m)] の並び
+  const FLAT = [[-0.5, 0.5], [0.5, 0.5]];
+  const DOWN = [[-0.5, 0.6], [0, 0.6], [0.5, 0.22]]; // フラットダウン
+  const STEP_DOWN = [[-0.5, 0.75], [-0.2, 0.75], [0.2, 0.35], [0.5, 0.35]]; // フラットダウンフラット
+  const CANNON = [[-0.5, 0.5], [0.5, 1.2]]; // 先が上がる
+  const RAINBOW = Array.from({ length: 11 }, (_, i) => [i / 10 - 0.5, 0.35 + 0.8 * Math.sin((i / 10) * Math.PI)]);
+
+  // 箱形のボックス。half: 幅の半分
+  function box(shape, size, { profile = FLAT, half = 0.28 } = {}) {
+    const line = profile.map(([k, h]) => [k * size, h]);
     for (let i = 1; i < line.length; i++) {
       const [[s0, h0], [s1, h1]] = [line[i - 1], line[i]];
       shape.quad([s0, -half, h0], [s1, -half, h1], [s1, half, h1], [s0, half, h0], DECK);
@@ -147,29 +220,55 @@ const park3d = (() => {
         tube(shape, [s0, t, h0], [s1, t, h1], 0.035, STEEL, 6);
       }
     }
-    for (const [s, h] of [line[0], line[2]]) shape.quad([s, -half, h], [s, half, h], [s, half, h - 0.4], [s, -half, h - 0.4], PANEL);
+    for (const [s, h] of [line[0], line.at(-1)]) shape.quad([s, -half, h], [s, half, h], [s, half, h - 0.4], [s, -half, h - 0.4], PANEL);
     for (const t of [-half, half]) posts(shape, [[-size / 2 + 0.3, 0.3], [0, 0.3]], t);
-    runIn(shape, -size / 2, 0.6);
+    runIn(shape, -size / 2, line[0][1], Math.max(0.9, half + 0.3));
   }
 
-  // レール: tubes は管を並べる位置、rise は出口の高さの増え方 (キャノンは先が上がる)
-  function rail(shape, size, { tubes = [0], radius = 0.17, color = DECK, rise = 0 } = {}) {
-    const h = 0.5;
+  // レール: tubes は管を並べる位置
+  function rail(shape, size, { profile = FLAT, tubes = [0], radius = 0.05, color = STEEL } = {}) {
+    const line = profile.map(([k, h]) => [k * size, h - radius]);
+    const heightAt = (s) => {
+      const i = Math.max(1, line.findIndex(([x]) => x >= s));
+      const [[s0, h0], [s1, h1]] = [line[i - 1], line[i]];
+      return lerp(h0, h1, (s - s0) / (s1 - s0));
+    };
     for (const t of tubes) {
-      tube(shape, [-size / 2, t, h - radius], [size / 2, t, h + rise - radius], radius, color);
-      posts(shape, [-0.42, 0, 0.42].map((k) => [k * size, h + rise * (k + 0.5) - radius * 1.5]), t);
+      for (let i = 1; i < line.length; i++) tube(shape, [line[i - 1][0], t, line[i - 1][1]], [line[i][0], t, line[i][1]], radius, color);
+      posts(shape, [-0.42, 0, 0.42].map((k) => [k * size, heightAt(k * size) - radius * 0.5]), t);
     }
-    if (tubes.length > 1) for (let i = 0; i <= 6; i++) tube(shape, [lerp(-size / 2, size / 2, i / 6) - 0.03, 0, h - 0.12], [lerp(-size / 2, size / 2, i / 6) + 0.03, 0, h - 0.12], 0.17, color, 4);
-    runIn(shape, -size / 2, h);
+    for (let i = 0; tubes.length > 1 && i <= 6; i++) {
+      const s = lerp(-size / 2, size / 2, i / 6);
+      tube(shape, [s - 0.03, 0, heightAt(s) - 0.07], [s + 0.03, 0, heightAt(s) - 0.07], 0.17, color, 4);
+    }
+    runIn(shape, -size / 2, line[0][1] + radius);
   }
 
+  const boxes = (options) => (shape, { size }) => box(shape, size, options);
+  const rails = (options) => (shape, { size }) => rail(shape, size, options);
   const SHAPES = {
-    kicker,
-    spine,
-    box,
-    pipe: (shape, size) => rail(shape, size),
-    double: (shape, size) => rail(shape, size, { tubes: [-0.17, 0.17], radius: 0.045, color: STEEL }),
-    cannon: (shape, size) => rail(shape, size, { rise: 0.7 }),
+    kicker: (shape, { size }) => kicker(shape, size),
+    spine: (shape, { size }) => spine(shape, size), // ミニヒップにも使う
+    wall: (shape, { size }) => wall(shape, size),
+    wave: ride,
+    table: ride,
+    bank: ride,
+    box: boxes(), // まっすぐなボックス
+    downBox: boxes({ profile: DOWN }),
+    narrowBox: boxes({ half: 0.16 }),
+    wideBox: boxes({ half: 0.6 }),
+    rainbowBox: boxes({ profile: RAINBOW }),
+    rail: rails(), // 細いレール
+    downRail: rails({ profile: DOWN }),
+    stepRail: rails({ profile: STEP_DOWN }),
+    fatRail: rails({ radius: 0.13 }),
+    rainbow: rails({ profile: RAINBOW, radius: 0.1 }),
+    double: rails({ tubes: [-0.17, 0.17] }),
+    shotgun: rails({ tubes: [-0.12, 0.12], radius: 0.11 }), // 太い管が 2 本並ぶもの
+    slimPipe: rails({ radius: 0.09, color: DECK }),
+    pipe: rails({ radius: 0.17, color: DECK }), // 塩ビ管
+    cannon: rails({ profile: CANNON, radius: 0.17, color: DECK }),
+    drum: rails({ radius: 0.3, color: PANEL }), // ドラム缶
   };
 
   // ---- 地図への置き方
@@ -198,7 +297,7 @@ const park3d = (() => {
   async function prepare(resort, elevations) {
     const items = (resort.park?.items || []).map((item) => {
       const shape = makeShape();
-      SHAPES[item.type](shape, item.size);
+      SHAPES[item.type](shape, item);
       const { lngLat } = placer(item);
       const range = (k) => {
         const list = shape.points.map((q) => q[k]);
@@ -347,7 +446,7 @@ const park3d = (() => {
     return mesh;
   }
 
-  // 線 coords に沿って滑るときの、出発点からの距離 (m) → 雪面から浮く高さ (m)。キッカーを通らなければ null
+  // 線 coords に沿って滑るときの、出発点からの距離 (m) → 地面から浮く高さ (m)。何も通らなければ null
   function hopAlong(resort, path) {
     const jumps = [];
     for (const item of resort.park?.items || []) {
@@ -364,7 +463,19 @@ const park3d = (() => {
         before = now;
       }
     }
-    if (!jumps.length) return null;
+    // 上を通るウェーブなど: 線が近くを通る区間だけ、その場の高さを求める
+    const mounds = (resort.park?.items || []).filter((item) => RIDEABLE[item.type]).flatMap((item) => {
+      const { height, ss } = RIDEABLE[item.type](item);
+      const { local } = placer(item);
+      const [near, far] = [ss[0] - 1, ss.at(-1) + 1];
+      const on = [];
+      for (let d = 0; d <= path.total; d++) {
+        const [s, t] = local(path.at(d));
+        if (s > near && s < far && Math.abs(t) < 8) on.push(d);
+      }
+      return on.length ? [{ from: on[0] - 1, to: on.at(-1) + 1, at: (d) => height(...local(path.at(d))) }] : [];
+    });
+    if (!jumps.length && !mounds.length) return null;
     return (d) => {
       for (const { k, lip } of jumps) {
         const s = d - lip;
@@ -376,7 +487,7 @@ const park3d = (() => {
         const climb = (1.6 * k.top) / k.ramp;
         return k.top + climb * s - ((k.top + climb * reach - deckHeight(k, reach)) * s * s) / (reach * reach);
       }
-      return 0;
+      return Math.max(0, ...mounds.map((m) => (d > m.from && d < m.to ? m.at(d) : 0)));
     };
   }
 
@@ -385,10 +496,18 @@ const park3d = (() => {
     if (!park) return [];
     const label = (name, lngLat, zooms) => ({ kind: 'park', name, lngLat, size: 0, ...zooms });
     return [
-      ...park.items.map((item) => label(item.name, item.at, { minZoom: 16.8 })),
+      ...park.items.filter((item) => item.name).map((item) => label(item.name, item.at, { minZoom: 16.8 })),
       ...park.areas.map(({ name, at }) => label(name, at, { maxZoom: 16.8 })),
     ];
   }
 
-  return { prepare, build, hopAlong, poisOf };
+  // 木を生やさない所: アイテムごとに、滑る向きの短い線をコースと同じ形で返す (trees3d がその周りを空ける)
+  const clearings = ({ park }) =>
+    (park?.items || []).map((item) => {
+      const { lngLat } = placer(item);
+      const ends = [-item.size / 2 - 5, item.size / 2 + 5].map((s) => lngLat(s, 0));
+      return { type: 'way', tags: { 'piste:type': 'downhill' }, geometry: ends.map(([lon, lat]) => ({ lat, lon })) };
+    });
+
+  return { prepare, build, hopAlong, poisOf, clearings };
 })();
