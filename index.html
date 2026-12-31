@@ -9,7 +9,12 @@
 </head>
 <body>
   <div id="map"></div>
+  <div id="boot" role="status" aria-live="polite">
+    <strong id="boot-message">3D地図を準備しています…</strong>
+    <button id="retry" hidden>再試行</button>
+  </div>
   <canvas id="snow" aria-hidden="true"></canvas>
+  <div id="demo-clock" hidden></div>
   <div id="info" hidden></div>
 
   <!-- 写真と比べる (比較画像づくり) -->
@@ -112,10 +117,26 @@
 
   <aside id="panel">
     <header>
-      <h1>3D空中飛行アプリ</h1>
-      <button id="toggle-panel" aria-label="パネルを折りたたむ">▾</button>
+      <h1><button id="toggle-panel" aria-controls="panel-body" aria-expanded="true">
+        <span>3D空中飛行アプリ</span><span class="switch-label">閉じる</span>
+      </button></h1>
     </header>
     <div id="panel-body">
+      <section class="quick" aria-label="すぐに始める">
+        <button id="demo" disabled>▶　まず30秒滑ってみる</button>
+        <div class="finder">
+          <input type="search" id="query" placeholder="コース名で検索" aria-label="コース名で検索">
+          <select id="level" aria-label="コースの難易度">
+            <option value="">全難易度</option>
+            <option>初級</option><option>中級</option><option>上級</option>
+            <option>非圧雪</option><option>パーク</option><option>不明</option>
+          </select>
+        </div>
+        <div id="results" hidden>
+          <div class="results-head"><span id="hits" role="status"></span><button id="clear-filter">解除</button></div>
+          <ul id="matches" class="list"></ul>
+        </div>
+      </section>
       <section>
         <h2>エリア</h2>
         <details id="resort-picker">
@@ -204,16 +225,17 @@
 
       <section>
         <h2>🏔 頂上から麓まで <small>コースをつないで一気に滑る</small></h2>
+        <p class="hint">「やさしめ」は候補内の比較です。中級・上級を含む場合があります。破線は推定の接続です。</p>
         <ul id="routes" class="list"></ul>
       </section>
 
       <section>
-        <h2>リフト <small>クリックで詳細</small></h2>
+        <h2>リフト <small>選択で詳細</small></h2>
         <ul id="lifts" class="list"></ul>
       </section>
 
       <section>
-        <h2>コース <small>クリックで詳細</small></h2>
+        <h2>コース <small>選択で詳細</small></h2>
         <div class="legend">
           <span><i style="background:var(--easy)"></i>初級</span>
           <span><i style="background:var(--intermediate)"></i>中級</span>
@@ -223,26 +245,12 @@
         </div>
         <ul id="runs" class="list"></ul>
       </section>
-      <p id="status"></p>
+      <p id="status" role="status"></p>
     </div>
   </aside>
 
+  <script src="src/startup.js"></script>
   <script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
-  <script src="src/resorts.js"></script>
-  <script src="src/parks.js"></script>
-  <script src="src/osm-query.js"></script>
-  <script src="src/routes.js"></script>
-  <script src="src/atmosphere.js"></script>
-  <script src="src/app.js"></script>
-  <script src="src/lifts3d.js"></script>
-  <script src="src/carriers3d.js"></script>
-  <script src="src/snow3d.js"></script>
-  <script src="src/effects3d.js"></script>
-  <script src="src/trees3d.js"></script>
-  <script src="src/juhyo3d.js"></script>
-  <script src="src/landmarks3d.js"></script>
-  <script src="src/park3d.js"></script>
-  <script src="src/buildings.js"></script>
-  <script src="src/compare.js"></script>
+  <script>startup.loadApp();</script>
 </body>
 </html>

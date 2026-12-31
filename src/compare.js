@@ -33,7 +33,7 @@ function openCompare() {
   renderLandmarks();
   $('compare').hidden = false;
   $('compare-result').hidden = true;
-  if (isCompactScreen()) $('panel').classList.add('collapsed');
+  if (isCompactScreen()) setPanel(false);
   updateCompareSteps();
 }
 
@@ -52,6 +52,7 @@ function closeCompare() {
     map.setMaxPitch(compare.saved.maxPitch);
   }
   setAreaLabelsVisible(true);
+  if (isCompactScreen()) setPanel(true);
   setCompareMarker(null);
 }
 
@@ -64,7 +65,7 @@ function setExaggeration(v) {
 // 比較画面を開いている間にコース・リフトを選ぶと、撮影地点の候補になる
 function setCompareCourse(item) {
   compare.course = item;
-  setHighlight(item.coords);
+  setHighlight(item.coords, item.connections);
   updateCompareSteps();
 }
 

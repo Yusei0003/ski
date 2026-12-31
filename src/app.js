@@ -362,7 +362,16 @@ function withFinishes(id, runs, features) {
 // GitHub Actions が週1回保存している data/<id>.js を読む (無ければ null)。
 // fetch() で JSON を読む方法だとファイルを直接開いた (file://) ときにブラウザに拒否されるため、
 // <script> タグで読み込み、data/<id>.js が window.SKI_DATA[id] にデータを入れる形にしている。
+// 地図と立体表示が同時に要求しても、同じデータの取得と補正は一度で済ませる。
+const pendingBundles = new Map();
 function fetchBundledData(id) {
+  if (!pendingBundles.has(id)) {
+    pendingBundles.set(id, readBundle(id).finally(() => pendingBundles.delete(id)));
+  }
+  return pendingBundles.get(id);
+}
+
+function readBundle(id) {
   const loaded = () => {
     const data = window.SKI_DATA?.[id];
     return data?.elements?.length ? withCorrections(id, data) : null;
@@ -758,12 +767,13 @@ function applyLook(changes = {}) {
   if (typeof buildings3d !== 'undefined') buildings3d.setLook(look);
 }
 
+const initialResort = RESORTS.find((r) => r.id === new URLSearchParams(location.search).get('resort')) || RESORTS[0];
 const MAX_PITCH = 85;
 const map = new maplibregl.Map({
   attributionControl: false, // 下で追加 (スマホでは小さく畳んだ表示にする)
   container: 'map',
-  center: [138.5, 38.5],
-  zoom: 5,
+  center: initialResort.center,
+  zoom: 11,
   pitch: 0,
   maxPitch: MAX_PITCH,
   hash: false,
@@ -894,8 +904,16 @@ const map = new maplibregl.Map({
         id: 'highlight',
         type: 'line',
         source: 'highlight',
+        filter: ['!has', 'connection'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#00e5ff', 'line-width': 6, 'line-opacity': 0.75, 'line-blur': 1 },
+      },
+      {
+        id: 'connections',
+        type: 'line',
+        source: 'highlight',
+        filter: ['has', 'connection'],
+        paint: { 'line-color': '#005872', 'line-width': 4, 'line-opacity': 1, 'line-dasharray': [1, 1] },
       },
       // クリック判定用の透明な太線
       {
@@ -968,7 +986,7 @@ map.addControl(
   new maplibregl.AttributionControl({
     compact: window.matchMedia('(max-width: 600px), (max-height: 500px)').matches,
   }),
-  'bottom-right',
+  isCompactScreen() ? 'top-right' : 'bottom-right',
 );
 // MapLibre の小さい表示は最初だけ開いた状態になるので、読み込み後に畳む (ⓘ で開ける)
 const foldAttribution = () =>
@@ -986,11 +1004,15 @@ map.on('moveend', () => {
   map.triggerRepaint();
 });
 
-map.on('load', () => {
+map.getCanvas().addEventListener('webglcontextlost', () =>
+  startup.unavailable('3D表示が中断されました。ほかのタブを閉じてから再試行してください。'));
+
+// スタイルの準備ができたら一覧を作る。背景地図のタイル完了は待たない。
+map.once('style.load', async () => {
+  if (!(await startup.ready)) return;
   map.setTerrain({ source: 'dem', exaggeration: Number(exagInput.value) });
   applyLook();
-  const initial = RESORTS.find((r) => r.id === new URLSearchParams(location.search).get('resort')) || RESORTS[0];
-  selectResort(initial);
+  if (!loadToken) selectResort(initialResort);
 });
 
 // ---------------------------------------------------------------------------
@@ -1125,12 +1147,35 @@ function showFetchError(message, retry) {
   btn.addEventListener('click', retry);
   statusEl.appendChild(document.createElement('br'));
   statusEl.appendChild(btn);
-  $('panel').classList.remove('collapsed');
+  startup.show('');
+  setPanel(true);
+  statusEl.scrollIntoView({ block: 'nearest' });
   $('lifts').innerHTML = '<li class="empty">データを取得できませんでした</li>';
   $('runs').innerHTML = '<li class="empty">データを取得できませんでした</li>';
 }
 
-$('toggle-panel').addEventListener('click', () => $('panel').classList.toggle('collapsed'));
+function refreshStatus() {
+  if (!current) return;
+  const a = current.area;
+  if (tour?.kind === 'orbit') setStatus('空撮中: ' + (a || current.resort).name);
+  else if (tour && selected) {
+    const state = tour.paused ? '一時停止中' : tour.kind !== 'path' ? '準備中' : tour.isLift ? '乗車中' : '滑走中';
+    setStatus(state + ': ' + (selected.displayName || selected.name));
+  } else setStatus(a ? `${a.name}: コース ${a.runCount} 本 / リフト ${a.liftCount} 本` : current.summary);
+}
+
+function setPanel(open) {
+  $('panel').classList.toggle('collapsed', !open);
+  $('toggle-panel').setAttribute('aria-expanded', String(open));
+  $('toggle-panel').querySelector('.switch-label').textContent = open ? '閉じる' : '一覧を開く';
+  scheduleLabels();
+}
+$('toggle-panel').addEventListener('click', () => {
+  const open = $('panel').classList.contains('collapsed');
+  if (open && isCompactScreen() && tour) stopTour(true);
+  setPanel(open);
+  if (current && !selected && !tour && !compare.active) fitArea();
+});
 
 // 速度はパネルのスライダーと、フライト中の画面下の －/＋ ボタンのどちらからでも変えられる
 function updateSpeedLabel() {
@@ -1208,10 +1253,27 @@ function renderList(el, items, describe, onClick, emptyText, groupByArea = false
     }
     const li = document.createElement('li');
     const { color, label, meta } = describe(item);
-    li.innerHTML = `<span class="swatch" style="background:${color}"></span><span></span><span class="meta"></span>`;
-    li.children[1].textContent = label;
-    li.children[2].textContent = meta;
-    li.addEventListener('click', () => onClick(item));
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'item-choice';
+    button.innerHTML = `<span class="swatch" style="background:${color}"></span><span class="item-name"></span><span class="meta"></span>`;
+    button.children[1].textContent = label;
+    button.children[2].textContent = meta;
+    if (item.isRoute) {
+      const warning = document.createElement('strong');
+      warning.className = 'route-level';
+      warning.textContent = item.warning;
+      button.children[1].appendChild(warning);
+    }
+    if (item.duplicate) {
+      const sub = document.createElement('small');
+      sub.textContent = item.band || '';
+      button.children[1].appendChild(sub);
+      item.bandLabels = (item.bandLabels || []).filter((el) => el.isConnected);
+      item.bandLabels.push(sub);
+    }
+    li.appendChild(button);
+    li.addEventListener('click', (event) => onClick(item, button, event.detail === 0));
     el.appendChild(li);
   }
 }
@@ -1219,13 +1281,18 @@ function renderList(el, items, describe, onClick, emptyText, groupByArea = false
 async function selectResort(resort) {
   stopTour();
   const token = ++loadToken;
+  current = null;
+  returnTarget = null;
+  $('demo').disabled = true;
+  clearFilters();
+  startup.show(resort.name + 'のコースとリフトを読み込み中…');
   document.querySelectorAll('.resort-btn').forEach((b) => b.classList.toggle('active', b.dataset.id === resort.id));
   $('resort-current').textContent = resort.name;
   history.replaceState(null, '', '?resort=' + resort.id);
   setHighlight(null);
   hideInfo();
 
-  map.flyTo({ center: resort.center, zoom: 12.5, pitch: 55, bearing: 0, duration: 3000, essential: true });
+  if (token > 1) map.flyTo({ center: resort.center, zoom: 12.5, pitch: 45, bearing: 0, duration: 1000 });
   map.getSource('ski').setData({ type: 'FeatureCollection', features: [] });
   $('lifts').innerHTML = '';
   $('runs').innerHTML = '';
@@ -1300,16 +1367,17 @@ async function selectResort(resort) {
   current = { resort, features, runs, lifts, bounds, areas, area: null, network: null, routes: null };
 
   map.getSource('ski').setData({ type: 'FeatureCollection', features });
-  map.fitBounds(bounds, { padding: 60, pitch: 60, bearing: map.getBearing(), duration: 2500 });
+  nameSections(runs, lifts);
+  fitArea();
 
   renderAreaLabels();
   renderAreaChips();
   renderItemLists();
+  startup.show('');
   loadRoutes(token);
-  setStatus(
-    `${resort.name}: スキー場 ${areas.filter((a) => a.name !== 'その他').length} か所 / コース ${courses.length} 本 / リフト ${lifts.length} 本 (データ: OpenStreetMap)` +
-      (notice ? '\n' + notice : ''),
-  );
+  current.summary = `${resort.name}: スキー場 ${areas.filter((a) => a.name !== 'その他').length} か所 / コース ${courses.length} 本 / リフト ${lifts.length} 本 (データ: OpenStreetMap)` +
+      (notice ? '\n' + notice : '');
+  refreshStatus();
 }
 
 // 「頂上から麓まで」: コースをつないだ道のりをスキー場ごとに用意する (routes.js)
@@ -1319,6 +1387,12 @@ async function loadRoutes(token) {
     const network = await buildRunNetwork(own.features, buildings3d.elevations);
     if (token !== loadToken) return;
     own.network = network;
+    for (const run of own.runs.filter((r) => r.duplicate)) {
+      const heights = run.coords.map(network.elevation).filter(Number.isFinite);
+      if (heights.length < 2) continue;
+      run.band = `標高約${Math.round(Math.max(...heights))}〜${Math.round(Math.min(...heights))}m`;
+      for (const el of run.bandLabels || []) el.textContent = run.band;
+    }
     own.routes = own.areas.flatMap((a) =>
       network.routesFor(a.name).map((r) => routeItem(r, `頂上から麓まで(${r.label})`, a.name)),
     );
@@ -1333,17 +1407,28 @@ async function loadRoutes(token) {
 }
 
 function routeItem(route, name, area) {
-  // いちばん長く通る難易度を、一覧の色に使う
   const share = difficultyShare(route.parts);
-  const main = (DIFFICULTY[share[0]?.difficulty] || UNKNOWN_DIFFICULTY).color;
-  return { kind: 'run', isRoute: true, area, name, difficulty: '', color: main, coords: route.coords, length: route.length, parts: route.parts, style: route.label, drop: route.top - route.bottom };
+  const advanced = share.find((d) => d.label === '上級');
+  const hardest = advanced || share.find((d) => d.label === '中級') || share[0];
+  const onlyEasy = share.length === 1 && hardest.label === '初級';
+  const extra = share.filter((d) => !['初級', '中級', '上級'].includes(d.label));
+  const warning = onlyEasy ? '初級のみ' : [hardest, ...extra.filter((d) => d !== hardest)]
+    .filter(Boolean).map((d) => `${d.label}区間あり・${Math.round(d.length)}m`).join(' / ') || '難易度不明';
+  const style = route.style === 'easy' && !onlyEasy ? '候補内でやさしめ' : route.label;
+  if (route.label) name = name.replace(route.label, style);
+  return { kind: 'run', isRoute: true, area, name, difficulty: '', color: hardest?.color || UNKNOWN_DIFFICULTY.color,
+    coords: route.coords, connections: route.connections, length: route.length, parts: route.parts, style, warning, drop: route.top - route.bottom };
 }
 
-// 難易度ごとの距離を、長い順に
+// 同じ表示区分（例: advanced と expert）は距離を合算する。
 function difficultyShare(parts) {
   const total = new Map();
-  for (const p of parts) total.set(p.difficulty, (total.get(p.difficulty) || 0) + p.to - p.from);
-  return [...total].map(([difficulty, length]) => ({ difficulty, length })).sort((a, b) => b.length - a.length);
+  for (const p of parts) {
+    const level = DIFFICULTY[p.difficulty] || UNKNOWN_DIFFICULTY;
+    if (!total.has(level.label)) total.set(level.label, { ...level, length: 0 });
+    total.get(level.label).length += p.to - p.from;
+  }
+  return [...total.values()].sort((a, b) => b.length - a.length);
 }
 
 // 指定したコースを通って頂上から麓まで滑る道のり。コース単体とほとんど変わらなければ null
@@ -1383,7 +1468,17 @@ function renderAreaLabels() {
     el.children[1].textContent = `コース${area.runCount}・リフト${area.liftCount}`;
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      focusArea(area);
+      const group = marker.group;
+      if (group?.length > 1) {
+        const bounds = new maplibregl.LngLatBounds();
+        group.forEach((a) => bounds.extend(a.labelAt));
+        const padding = mapPadding();
+        padding.top += 24;
+        padding.bottom += 16;
+        padding.left = Math.max(padding.left, Math.min(108, innerWidth * 0.28));
+        padding.right = Math.min(142, innerWidth * 0.36);
+        map.fitBounds(bounds, { padding, pitch: 0, bearing: 0, duration: 550, maxZoom: 16 });
+      } else focusArea(area);
     });
     const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(area.labelAt).addTo(map);
     marker._area = area;
@@ -1392,7 +1487,72 @@ function renderAreaLabels() {
   updateAreaLabelState();
 }
 
+function mapPadding(detail = false) {
+  const panel = $('panel').getBoundingClientRect();
+  const portrait = innerWidth <= 600 && !(innerHeight <= 500 && innerWidth > innerHeight);
+  const expanded = !$('panel').classList.contains('collapsed');
+  const pad = { top: 68, bottom: 44, left: 46, right: 68 };
+  if (portrait) {
+    pad.bottom = Math.min(innerHeight * 0.57, panel.height + 22);
+    if (detail) pad.top = Math.min(innerHeight * 0.45, $('info').offsetHeight + 20);
+  } else {
+    if (expanded) pad.left += panel.right;
+    if (detail) pad.right += $('info').offsetWidth;
+  }
+  for (const [a,b,size] of [['left','right',innerWidth],['top','bottom',innerHeight]]) {
+    const factor = Math.min(1, (size * 0.83) / (pad[a] + pad[b]));
+    pad[a] *= factor;
+    pad[b] *= factor;
+  }
+  return pad;
+}
+
+function fitArea() {
+  map.fitBounds((current.area || current).bounds, {
+    padding: mapPadding(), pitch: current.area ? 42 : 24, bearing: 0, duration: 700, maxZoom: 15,
+  });
+}
+
+let labelFrame;
+function scheduleLabels() {
+  if (labelFrame || !areaMarkers.length || tour?.kind === 'path') return;
+  labelFrame = requestAnimationFrame(() => {
+    labelFrame = null;
+    if (!current || tour?.kind === 'path') return;
+    // 先に全ラベルの位置を測り、表示変更による再レイアウトを抑える。
+    const blocks = ['panel', 'info', 'compare'].map((id) => $(id).getBoundingClientRect());
+    const placed = [];
+    const overlaps = (a, b) => a.left < b.right + 6 && a.right > b.left - 6 &&
+      a.top < b.bottom + 10 && a.bottom > b.top - 10;
+    const rows = areaMarkers.map((m) => ({ m, el: m.getElement(), rect: m.getElement().getBoundingClientRect() }))
+      .sort((a, b) => Number(b.m._area === current.area) - Number(a.m._area === current.area));
+    for (const { m, el, rect } of rows) {
+      const blocked = blocks.some((r) => r.width && overlaps(rect, r)) ||
+        rect.top < 0 || rect.left < 0 || rect.bottom > innerHeight || rect.right > innerWidth ||
+        (rect.right > innerWidth - 48 && rect.top < 193);
+      const hit = placed.find((p) => overlaps(rect, p.rect));
+      m.group = [m._area];
+      if (hit && !blocked) hit.m.group.push(m._area);
+      if (!blocked && !hit) placed.push({ m, rect });
+      el.classList.toggle('covered', !!hit || blocked);
+    }
+    for (const { m } of placed) {
+      const el = m.getElement();
+      const a = m._area;
+      const group = m.group.length > 1;
+      const text = group ? `ほか${m.group.length - 1}か所・拡大` : `コース${a.runCount}・リフト${a.liftCount}`;
+      if (el.children[1].textContent !== text) el.children[1].textContent = text;
+      el.title = m.group.map((area) => area.name).join('・');
+    }
+  });
+}
+map.on('move', scheduleLabels);
+map.on('resize', scheduleLabels);
+new ResizeObserver(scheduleLabels).observe($('info'));
+new ResizeObserver(scheduleLabels).observe($('panel'));
+
 function updateAreaLabelState() {
+  scheduleLabels();
   for (const m of areaMarkers) {
     m.getElement().classList.toggle('active', current.area === m._area);
     m.getElement().classList.toggle('dim', !!current.area && current.area !== m._area);
@@ -1402,6 +1562,7 @@ function updateAreaLabelState() {
 // フライト中はラベルが視界を遮るので隠す
 function setAreaLabelsVisible(visible) {
   document.body.classList.toggle('hide-area-labels', !visible);
+  if (visible) scheduleLabels();
 }
 
 function renderAreaChips() {
@@ -1427,9 +1588,8 @@ function focusArea(area) {
   renderAreaChips();
   renderItemLists();
   updateAreaLabelState();
-  const b = area ? area.bounds : current.bounds;
-  map.fitBounds(b, { padding: 60, pitch: 60, bearing: map.getBearing(), duration: 2000, maxZoom: 15 });
-  if (area) setStatus(`${area.name}: コース ${area.runCount} 本 / リフト ${area.liftCount} 本`);
+  fitArea();
+  refreshStatus();
 }
 
 function renderRoutes() {
@@ -1441,7 +1601,7 @@ function renderRoutes() {
     $('routes'),
     current.routes.filter((r) => !current.area || r.area === current.area.name),
     (r) => ({ color: r.color, label: r.style, meta: `${formatLength(r.length)}・標高差 ${Math.round(r.drop)} m` }),
-    (r) => selectItem(r),
+    selectItem,
     'つながる道のりが見つかりませんでした',
     !current.area,
   );
@@ -1457,23 +1617,80 @@ function renderItemLists() {
     $('lifts'),
     sortByArea(current.lifts.filter(inArea)),
     (l) => ({ color: '#ffd400', label: l.name, meta: `${LIFT_TYPES[l.liftType] || ''} ${formatLength(l.length)}` }),
-    (l) => selectItem(l),
+    selectItem,
     'リフトのデータがありません',
     !current.area,
   );
-  renderList(
-    $('runs'),
-    sortByArea(current.runs.filter(inArea)),
-    (r) => ({
-      color: r.color,
-      label: r.name,
-      meta: `${(DIFFICULTY[r.difficulty] || UNKNOWN_DIFFICULTY).label} ${formatLength(r.length)}`,
-    }),
-    (r) => selectItem(r),
-    'コースのデータがありません',
-    !current.area,
-  );
+  current.visibleRuns = sortByArea(current.runs.filter(inArea));
+  $('demo').disabled = !demoRun();
+  searchRuns();
+  renderList($('runs'), current.visibleRuns, runRow, selectItem, 'コースのデータがありません', !current.area);
 }
+
+const levelOf = (r) => (DIFFICULTY[r.difficulty] || UNKNOWN_DIFFICULTY).label;
+const normalize = (s) => s.normalize('NFKC').toLowerCase().replace(/\s/g, '')
+  .replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 96));
+function nameSections(runs, lifts) {
+  const groups = new Map();
+  for (const run of runs) {
+    const id = run.area + '|' + run.name;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(run);
+  }
+  for (const group of groups.values()) group.forEach((run, i) => {
+    run.displayName = run.name;
+    if (run.name === '名称なしコース') {
+      const mid = run.coords[Math.floor(run.coords.length / 2)];
+      let nearest = null, best = Infinity;
+      for (const lift of lifts.filter((l) => l.area === run.area)) {
+        for (const p of lift.coords) {
+          const d = distance(mid, p);
+          if (d < best) { nearest = lift; best = d; }
+        }
+      }
+      run.displayName = `${nearest?.name || run.area}周辺 ${i + 1}（仮称）`;
+    } else if (group.length > 1) {
+      run.duplicate = true;
+      run.displayName += '・区間' + (i + 1);
+    }
+    run.search = normalize([run.name, run.displayName, run.nameEn, run.area].join(' '));
+  });
+}
+function runRow(r) {
+  return { color: r.color, label: r.displayName, meta: levelOf(r) + ' ' + formatLength(r.length) };
+}
+function searchRuns() {
+  const q = normalize($('query').value);
+  const level = $('level').value;
+  $('results').hidden = !current || !(q || level);
+  if ($('results').hidden) { $('matches').replaceChildren(); return; }
+  const rows = current.visibleRuns.filter((r) => (!level || levelOf(r) === level) && r.search.includes(q));
+  $('hits').textContent = (current.area || current.resort).name + '・' + rows.length + '件';
+  renderList($('matches'), rows, runRow, selectItem, '該当なし。名前や難易度を変えてください。', !current.area);
+}
+function clearFilters() {
+  $('query').value = $('level').value = '';
+  searchRuns();
+}
+$('query').addEventListener('input', searchRuns);
+$('level').addEventListener('change', searchRuns);
+$('clear-filter').addEventListener('click', () => { clearFilters(); $('query').focus(); });
+$('query').addEventListener('keydown', (e) => {
+  if (!e.isComposing && e.key === 'Enter') $('matches').querySelector('button')?.click();
+});
+
+function demoRun() {
+  return current?.visibleRuns.filter((r) => r.difficulty !== 'park')
+    .sort((a, b) => (levelOf(b) === '初級') - (levelOf(a) === '初級') ||
+      a.name.startsWith('名称なし') - b.name.startsWith('名称なし') || b.length - a.length)[0];
+}
+$('demo').addEventListener('click', () => {
+  const run = demoRun();
+  if (!run) return;
+  if (compare.active) closeCompare();
+  returnTarget = $('demo');
+  startPathTour(run, 0, true);
+});
 
 // 地図上のコース・リフトにマウスを乗せると名前を表示し、クリックで詳細カードを開く
 const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'hover-popup', offset: 10 });
@@ -1534,6 +1751,12 @@ const LIFT_SPEED = {
   rope_tow: 2,
   magic_carpet: 0.6,
 };
+
+let returnTarget = null;
+function returnToList() {
+  if (isCompactScreen() || returnTarget) setPanel(true);
+  if (returnTarget?.isConnected) returnTarget.focus({ preventScroll: true });
+}
 
 let selected = null; // 詳細カードに表示中の item
 
@@ -1607,8 +1830,7 @@ function describe(item, a) {
   }
   if (item.isRoute) {
     const share = difficultyShare(item.parts)
-      .filter((d) => d.length >= 50)
-      .map((d) => `${(DIFFICULTY[d.difficulty] || UNKNOWN_DIFFICULTY).label} ${formatLength(d.length)}`);
+      .map((d) => `${d.label} ${formatLength(d.length)}`);
     return `${courseNames(item.parts).length > 1 ? 'コースをつないで' : ''}全長${len}・標高差約${drop}mを一気に滑ります。内訳は${share.join('・')}。`;
   }
   if (item.difficulty === 'park') return `スノーパークのアイテムを順に滑るライン。全長${len}・標高差約${drop}m。`;
@@ -1711,6 +1933,7 @@ function setInfoMinimized(min) {
 
 function renderInfo(item) {
   const info = $('info');
+  const focused = info.contains(document.activeElement) ? document.activeElement.className : null;
   const a = item.analysis;
   const isLift = item.kind === 'lift';
   const diff = DIFFICULTY[item.difficulty] || UNKNOWN_DIFFICULTY;
@@ -1741,7 +1964,8 @@ function renderInfo(item) {
       <button class="close" aria-label="閉じる" title="閉じる">×</button>
     </div>
     <div class="info-area">${escapeHtml(item.area || '')}</div>
-    <div class="info-head">${badge}<h3>${escapeHtml(item.name)}</h3></div>
+    <div class="info-head">${badge}<h3>${escapeHtml(item.displayName || item.name)}</h3></div>
+    ${item.isRoute ? `<strong class="route-level">${escapeHtml(item.warning)}${item.connections.length ? ' ／ 破線は推定の接続' : ''}</strong>` : ''}
     ${item.isRoute ? '<div id="info-now"><i></i><span></span></div>' : ''}
     ${item.nameEn ? `<div class="name-en">${escapeHtml(item.nameEn)}</div>` : ''}
     <p class="desc">${a ? escapeHtml(describe(item, a)) : item.analyzed ? '標高データを取得できませんでした。' : '地形データを読み込み中…'}</p>
@@ -1750,7 +1974,7 @@ function renderInfo(item) {
     <dl class="stats">${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl>
     ${a ? profileSvg(a, isLift ? '#d4a800' : diff.color === '#111111' ? '#333' : diff.color) : ''}
     <button class="go">${isLift ? '🚡 乗ってみる' : item.isRoute ? '⛷ 頂上から滑る' : '⛷ このコースを滑る'}</button>
-    ${via ? `<button class="go-via">🏔 頂上から麓まで滑る(このコース経由・${formatLength(via.length)})</button>` : ''}
+    ${via ? `<button class="go-via">🏔 頂上から麓まで滑る(このコース経由・${formatLength(via.length)})<br>${escapeHtml(via.warning)}</button>` : ''}
     <p class="note">標高・斜度は国土地理院の標高データ(約10mメッシュ)からの推定値。コース情報は OpenStreetMap。</p>
     <div class="info-progress"><div id="info-progress-bar"></div></div>`;
   info.hidden = false;
@@ -1761,9 +1985,11 @@ function renderInfo(item) {
     if (info.classList.contains('minimized')) setInfoMinimized(false);
   });
   info.querySelector('.close').addEventListener('click', () => {
-    stopTour();
+    stopTour(true);
     hideInfo();
+    returnToList();
   });
+  if (focused) info.getElementsByClassName(focused)[0]?.focus({ preventScroll: true });
   info.querySelector('.go').addEventListener('click', () => startPathTour(item));
   info.querySelector('.go-via')?.addEventListener('click', () => startPathTour(via));
 }
@@ -1775,7 +2001,7 @@ function hideInfo() {
   setHighlight(null);
 }
 
-async function selectItem(item) {
+async function selectItem(item, source = null, keyboard = false) {
   // 「写真と比べる」を開いている間は、撮影地点の候補として使う
   if (typeof compare !== 'undefined' && compare.active) {
     setCompareCourse(item);
@@ -1783,19 +2009,24 @@ async function selectItem(item) {
   }
   stopTour();
   selected = item;
-  setHighlight(item.coords);
+  returnTarget = source;
+  setInfoMinimized(false);
+  if (isCompactScreen()) setPanel(false);
+  setHighlight(item.coords, item.connections);
   renderInfo(item);
+  $('info').scrollTop = 0;
+  if (keyboard) $('info').querySelector('.go').focus({ preventScroll: true });
   await ensureAnalysis(item);
-  if (selected === item) renderInfo(item);
+  if (selected === item && !tour) renderInfo(item);
 }
 
 // 経路を画面に収めて地形を読み込ませ、標高プロファイルを計算する (結果は item にキャッシュ)
 async function ensureAnalysis(item) {
   map.fitBounds(boundsOf([item.coords]), {
-    padding: { top: 80, bottom: 80, left: 80, right: 80 },
-    pitch: 55,
+    padding: mapPadding(true),
+    pitch: 35,
     bearing: map.getBearing(),
-    duration: 1500,
+    duration: 650,
     maxZoom: 15.5,
   });
   // 画面の地形は、引いているときや読み込みの途中では粗くて標高がずれるので、元の標高データから計算する
@@ -1818,11 +2049,26 @@ async function ensureAnalysis(item) {
   return item.analysis;
 }
 
-function setHighlight(coords) {
-  map.getSource('highlight').setData({
-    type: 'FeatureCollection',
-    features: coords ? [{ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: {} }] : [],
-  });
+function setHighlight(coords, connections = []) {
+  const features = [];
+  function line(points, properties) {
+    if (points.length > 1) features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: points }, properties });
+  }
+  if (coords) {
+    // 経路順に両端の参照を照合。破線の下に実線を重ねない。
+    let start = 0;
+    let n = 0;
+    for (let i = 1; n < connections.length && i < coords.length; i++) {
+      const link = connections[n];
+      if (link[0] !== coords[i - 1] || link[1] !== coords[i]) continue;
+      line(coords.slice(start, i), {});
+      line(link, { connection: true });
+      start = i;
+      n++;
+    }
+    line(coords.slice(start), {});
+  }
+  map.getSource('highlight').setData({ type: 'FeatureCollection', features });
 }
 
 // ---------------------------------------------------------------------------
@@ -1831,7 +2077,7 @@ function setHighlight(coords) {
 
 let tour = null; // { frame, onStop }
 
-function stopTour() {
+function stopTour(restore = false) {
   if (!tour) return;
   cancelAnimationFrame(tour.frame);
   const wasPath = tour.kind === 'path';
@@ -1843,9 +2089,19 @@ function stopTour() {
   }
   stopBtn.disabled = true;
   $('orbit').classList.remove('active');
+  startup.show('');
+  $('demo-clock').hidden = true;
+  updatePauseButton();
+  refreshStatus();
+  if (restore && selected) {
+    returnToList();
+    map.fitBounds(boundsOf([selected.coords]), {
+      padding: mapPadding(true), pitch: 32, bearing: 0, maxZoom: 15, duration: 450,
+    });
+  }
 }
 
-stopBtn.addEventListener('click', stopTour);
+stopBtn.addEventListener('click', () => stopTour(true));
 // 空撮中にユーザーが地図を操作したら止める (コース/リフトのフライト中はドラッグで視点を回せる)
 for (const ev of ['mousedown', 'touchstart', 'wheel']) {
   map.getCanvasContainer().addEventListener(ev, () => tour?.kind === 'orbit' && stopTour(), { passive: true });
@@ -1867,7 +2123,7 @@ function elevationAt(lngLat, fallback) {
 }
 
 // コースは標高の高い方から低い方へ、リフトは低い方から高い方へ進む。from: 全長のどこから始めるか (0〜1。撮影で使う)
-async function startPathTour(item, from = 0) {
+async function startPathTour(item, from = 0, demo = false) {
   stopTour();
   const token = {};
   tour = { frame: 0, token };
@@ -1877,11 +2133,14 @@ async function startPathTour(item, from = 0) {
     selected = item;
     renderInfo(item);
   }
-  setHighlight(item.coords);
-  setStatus(`${isLift ? '乗車中' : '滑走中'}: ${item.name}`);
+  setHighlight(item.coords, item.connections);
+  if (isCompactScreen()) setPanel(false);
+  refreshStatus();
+  startup.show(isLift ? '乗車の準備中…' : '滑走の準備中…');
 
   const analysis = item.analysis || (await ensureAnalysis(item));
   if (!tour || tour.token !== token) return;
+  startup.show('');
   if (selected === item) renderInfo(item);
   const coords = analysis ? analysis.coords : item.coords;
 
@@ -1897,7 +2156,13 @@ async function startPathTour(item, from = 0) {
   setFreeLook(true);
   // 景色が見えるよう、説明は最小化し、スマホ(縦・横)ではパネルも畳む
   setInfoMinimized(true);
-  if (isCompactScreen()) $('panel').classList.add('collapsed');
+  $('hud-pause').focus({ preventScroll: true });
+  refreshStatus();
+  let elapsed = 0;
+  if (demo) {
+    $('demo-clock').textContent = '体験　残り30秒';
+    $('demo-clock').hidden = false;
+  }
   let d = path.total * from;
   let heading = bearing(path.at(d), path.at(d + 60));
   let cam = null; // 平滑化したカメラ位置 { pos, alt }
@@ -1924,15 +2189,21 @@ async function startPathTour(item, from = 0) {
   const step = (time) => {
     if (!tour || tour.token !== token) return;
     const dt = lastTime == null ? 0 : Math.min(0.1, (time - lastTime) / 1000);
+    if (demo && !tour.paused && lastTime != null) {
+      elapsed += (time - lastTime) / 1000;
+      const clock = '体験　残り' + Math.max(0, Math.ceil(30 - elapsed)) + '秒';
+      if ($('demo-clock').textContent !== clock) $('demo-clock').textContent = clock;
+    }
     lastTime = time;
     applyHeldKeys(dt);
-    if (!tour.paused) d += baseSpeed * Number(speedInput.value) * dt;
+    if (!tour.paused) {
+      const speed = baseSpeed * Number(speedInput.value);
+      d += (demo ? Math.min(speed, (path.total - d) / Math.max(0.1, 30 - elapsed + dt)) : speed) * dt;
+    }
     updateProfileMarker(item, Math.min(d, path.total));
 
-    if (d >= path.total) {
-      stopTour();
-      setStatus(`到着: ${item.name}`);
-      map.easeTo({ pitch: 60, zoom: Math.min(map.getZoom() - 1.5, 15), duration: 2000 });
+    if (demo ? elapsed >= 30 : d >= path.total) {
+      stopTour(true);
       return;
     }
 
@@ -1991,7 +2262,7 @@ async function startPathTour(item, from = 0) {
 // ---------------------------------------------------------------------------
 
 // コース・リフトの線と名前 (比較画像でも使う)。圧雪した雪の帯と、リフトの立体は含めない
-const SKI_LINE_LAYERS = ['run-areas', 'runs-casing', 'runs', 'lifts', 'lifts-dash', 'highlight', 'lift-labels', 'run-labels'];
+const SKI_LINE_LAYERS = ['run-areas', 'runs-casing', 'runs', 'lifts', 'lifts-dash', 'highlight', 'connections', 'lift-labels', 'run-labels'];
 
 let uiHidden = false;
 let uiHintTimer = 0;
@@ -2052,7 +2323,7 @@ for (const id of ['hide-ui', 'hide-ui-map']) $(id).addEventListener('click', () 
   );
 }
 window.addEventListener('keydown', (e) => {
-  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea')) return;
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return;
   if (e.code === 'KeyH') setUiHidden(!uiHidden);
   else if (e.code === 'Escape' && uiHidden) {
     e.stopImmediatePropagation(); // 先に表示を戻す。滑走・乗車は、もう一度押すと終わる
@@ -2166,6 +2437,7 @@ function setCameraMode(mode) {
 
 // 一人称では足元の線がとても太く見えて雪面を隠すので、滑走・乗車中だけ線を細く薄くする
 const RIDE_LINES = {
+  connections: { 'line-width': 1.2, 'line-opacity': 0.45 },
   highlight: { 'line-width': 1.2, 'line-opacity': 0.4, 'line-blur': 0.4 },
   runs: { 'line-width': 0.8, 'line-opacity': 0.35 },
   'runs-casing': { 'line-opacity': 0 },
@@ -2197,6 +2469,7 @@ function resetFreeLook() {
 function togglePause() {
   if (tour?.kind !== 'path') return;
   tour.paused = !tour.paused;
+  refreshStatus();
   updatePauseButton();
 }
 
@@ -2225,12 +2498,16 @@ function applyHeldKeys(dt) {
   for (const code of heldKeys) KEY_ACTIONS[code]?.(dt);
 }
 window.addEventListener('keydown', (e) => {
-  if (tour?.kind !== 'path' || e.target.closest?.('input, textarea')) return;
+  if (e.target.closest?.('input, textarea, select')) return;
+  if (e.code === 'Escape') {
+    if (tour) stopTour(true);
+    else if (selected) { hideInfo(); returnToList(); }
+    return;
+  }
+  if (tour?.kind !== 'path') return;
   if (e.code === 'Space') {
     e.preventDefault();
     if (!e.repeat) togglePause();
-  } else if (e.code === 'Escape') {
-    stopTour();
   } else if (/^[-+;=]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     changeSpeed(e.key === '-' ? -1 : 1); // + は配列によって Shift が要るので ; と = でも効く
@@ -2393,7 +2670,7 @@ $('hud-slower').addEventListener('click', () => changeSpeed(-1));
 $('hud-faster').addEventListener('click', () => changeSpeed(1));
 $('hud-pause').addEventListener('click', togglePause);
 $('hud-reset').addEventListener('click', resetFreeLook);
-$('hud-stop').addEventListener('click', stopTour);
+$('hud-stop').addEventListener('click', () => stopTour(true));
 
 $('orbit').addEventListener('click', async () => {
   if (!current) return;
@@ -2404,7 +2681,7 @@ $('orbit').addEventListener('click', async () => {
   tour.kind = 'orbit';
   $('orbit').classList.add('active');
   hideInfo();
-  setStatus(`空撮中: ${current.area ? current.area.name : current.resort.name}`);
+  refreshStatus();
 
   const orbitBounds = current.area ? current.area.bounds : current.bounds;
   const center = orbitBounds.getCenter();

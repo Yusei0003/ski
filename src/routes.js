@@ -158,6 +158,7 @@ window.buildRunNetwork = async function (features, elevations) {
   function toRoute(start, steps) {
     const coords = [nodes[start].p];
     const parts = [];
+    const connections = [];
     let d = 0;
     for (const { id, props } of steps) {
       const p = nodes[id].p;
@@ -166,11 +167,12 @@ window.buildRunNetwork = async function (features, elevations) {
       coords.push(p);
       const last = parts.at(-1);
       if (!props) {
-        if (last) last.to = d; // コースの間の短い渡りは、直前のコースに含める
+        connections.push([coords.at(-2), p]);
+        if (last) last.to = d; // 表示位置と距離の対応は保つ
       } else if (last && last.name === props.name && last.difficulty === props.difficulty) last.to = d;
       else parts.push({ name: props.name, difficulty: props.difficulty, area: props.area, from: last ? from : 0, to: d });
     }
-    return { coords, length: d, parts, top: nodes[start].h, bottom: nodes[steps.at(-1).id].h };
+    return { coords, length: d, parts, connections, top: nodes[start].h, bottom: nodes[steps.at(-1).id].h };
   }
 
   const areaNodes = new Map();
@@ -271,5 +273,7 @@ window.buildRunNetwork = async function (features, elevations) {
     return steps.length ? toRoute(start, steps) : null;
   }
 
-  return { routesFor, routeThrough };
+  // 一覧の区間表示にも、経路計算で取得済みの標高を使う。
+  const elevation = (p) => nodes[nodeOf.get(keyOf(p))]?.h;
+  return { routesFor, routeThrough, elevation };
 };
