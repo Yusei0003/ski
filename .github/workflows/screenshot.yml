@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   shoot:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # latest は Playwright 1.56 が対応していない
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
