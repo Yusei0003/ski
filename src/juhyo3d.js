@@ -386,31 +386,29 @@ const juhyo3d = (() => {
       const moved = gathered ? Math.hypot(gathered.x - eye.x, gathered.y - eye.y, gathered.z - eye.z) : Infinity;
       if (moved < OVERLAP * 0.7 && gathered.layers === layers.length && gathered.near === near) return;
       gathered = { x: eye.x, y: eye.y, z: eye.z, layers: layers.length, near };
-      const counts = solids.map(() => 0);
+      const found = solids.map(() => []);
       const reach = near + OVERLAP * 1.7;
       for (const { tree, look } of layers) {
         for (let i = 0; i < tree.length; i += 4) {
           const [dx, dz] = [tree[i] - eye.x, tree[i + 2] - eye.z];
           if (dx * dx + dz * dz > reach * reach) continue;
           const dy = tree[i + 1] * exag - eye.y;
-          if (dx * dx + dy * dy + dz * dz > reach * reach) continue;
-          const variant = look[i];
-          const n = counts[variant];
-          if (n >= MAX_NEAR) continue;
-          counts[variant]++;
-          const { attributes } = solids[variant].geometry;
-          for (let k = 0; k < 4; k++) {
-            attributes.tree.array[n * 4 + k] = tree[i + k];
-            attributes.look.array[n * 4 + k] = look[i + k];
-          }
+          const d = dx * dx + dy * dy + dz * dz;
+          if (d < reach * reach) found[look[i]].push({ d, i, tree, look });
         }
       }
       solids.forEach(({ geometry }, variant) => {
-        geometry.instanceCount = counts[variant];
+        // 多すぎるときは、近いものを残す
+        const list = found[variant].sort((a, b) => a.d - b.d).slice(0, MAX_NEAR);
+        list.forEach(({ i, tree, look }, n) => {
+          geometry.attributes.tree.array.set(tree.subarray(i, i + 4), n * 4);
+          geometry.attributes.look.array.set(look.subarray(i, i + 4), n * 4);
+        });
+        geometry.instanceCount = list.length;
         geometry.attributes.tree.needsUpdate = true;
         geometry.attributes.look.needsUpdate = true;
       });
-      api.near = counts.reduce((a, b) => a + b, 0);
+      api.near = solids.reduce((sum, m) => sum + m.geometry.instanceCount, 0);
     }
 
     // layers: 近くにあるまとまり (layer の結果) / shadowUniforms: 木の影と同じ値を使う

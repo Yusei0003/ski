@@ -291,8 +291,10 @@ async function makeCompareImage() {
   try {
     const showLines = $('cmp-lines').checked;
     if (!showLines) for (const id of SKI_LINE_LAYERS) map.setLayoutProperty(id, 'visibility', 'none');
+    map.setPixelRatio(window.devicePixelRatio || 1); // 画像は、画面の細かさいっぱいで作る
     await waitForIdle(8000);
     const shot = await loadImage(await captureMap());
+    map.setPixelRatio(speed.ratio);
     if (!showLines) for (const id of SKI_LINE_LAYERS) map.setLayoutProperty(id, 'visibility', 'visible');
 
     const square = document.querySelector('input[name="cmp-layout"]:checked').value === 'square';

@@ -760,7 +760,18 @@ function applyLook(changes = {}) {
 }
 
 const MAX_PITCH = 85;
+// 地図は、山の向こうの文字を隠すために、毎回もう一度地形を描いて奥行きを調べる。
+// 滑走中・乗車中に文字を消している間は要らないので省く (MapLibre 5.24 の内部の処理。形が変わっていたら何もしない)
+function skipLabelDepth() {
+  const { painter } = map;
+  const draw = painter?.maybeDrawDepth;
+  if (!draw) return;
+  painter.maybeDrawDepth = function (exact) {
+    if (exact || !uiHidden || tour?.kind !== 'path') draw.call(this, exact);
+  };
+}
 const map = new maplibregl.Map({
+  pixelRatio: Math.min(window.devicePixelRatio || 1, 2), // speed.js が、重いときはさらに下げる
   attributionControl: false, // 下で追加 (スマホでは小さく畳んだ表示にする)
   container: 'map',
   center: [138.5, 38.5],
@@ -964,7 +975,14 @@ map.addControl(
   },
   'top-right',
 );
-map.addControl(new maplibregl.ScaleControl(), 'bottom-right');
+// 縮尺の目盛り。地図が動くたびに画面全体の奥行きを描き直して読み戻すので、滑走中・乗車中は外し、スマホでは付けない
+const scaleControl = isCompactScreen() ? null : new maplibregl.ScaleControl();
+function showScale(on) {
+  if (!scaleControl || map.hasControl(scaleControl) === on) return;
+  if (on) map.addControl(scaleControl, 'bottom-right');
+  else map.removeControl(scaleControl);
+}
+showScale(true);
 map.addControl(
   new maplibregl.AttributionControl({
     compact: window.matchMedia('(max-width: 600px), (max-height: 500px)').matches,
@@ -975,6 +993,7 @@ map.addControl(
 const foldAttribution = () =>
   document.querySelectorAll('.maplibregl-ctrl-attrib.maplibregl-compact-show').forEach((el) => el.classList.remove('maplibregl-compact-show'));
 map.once('load', foldAttribution);
+map.once('load', skipLabelDepth);
 map.once('idle', foldAttribution);
 
 // MapLibre は移動アニメーション (flyTo / fitBounds など) の間「画面中心の地面の高さ」の更新を止めていて、
@@ -1010,7 +1029,7 @@ const snowfall = (() => {
   let last = 0;
 
   function resize() {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = 1; // 雪の粒はぼやけていてよいので、細かく描かない
     canvas.width = canvas.clientWidth * dpr;
     canvas.height = canvas.clientHeight * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1386,7 +1405,8 @@ function renderAreaLabels() {
       e.stopPropagation();
       focusArea(area);
     });
-    const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(area.labelAt).addTo(map);
+    const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(area.labelAt);
+    if (!document.body.classList.contains('hide-area-labels')) marker.addTo(map);
     marker._area = area;
     areaMarkers.push(marker);
   }
@@ -1400,9 +1420,14 @@ function updateAreaLabelState() {
   }
 }
 
-// フライト中はラベルが視界を遮るので隠す
+// フライト中はラベルが視界を遮るので隠す。見えなくても、付いているだけで地図の奥行きを読み続けて重いので外す
 function setAreaLabelsVisible(visible) {
   document.body.classList.toggle('hide-area-labels', !visible);
+  for (const m of areaMarkers) {
+    if (visible) m.addTo(map);
+    else m.remove();
+  }
+  if (typeof buildings3d !== 'undefined') buildings3d.updatePois();
 }
 
 function renderAreaChips() {
@@ -2255,6 +2280,7 @@ function setFreeLook(on) {
   // 水平より上も向けるようにする。85° で止めると、登るリフトではカメラのほうが空中へ持ち上がってしまう
   map.setMaxPitch(on ? 175 : MAX_PITCH);
   setAreaLabelsVisible(!on);
+  showScale(!on);
   document.body.classList.toggle('free-look', on);
   if (!on && uiHidden) setUiHidden(false); // 滑り終えたら表示を戻す
   armAutoHide(); // 滑り始めたら数え始め、終えたら止める
@@ -2262,6 +2288,10 @@ function setFreeLook(on) {
 
 {
   const container = map.getCanvasContainer();
+  // 地図は、指やマウスが動くたびに、その下の場所を求めて画面全体を描き直す。フライト中は使わないので、地図へ渡さない
+  for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'mousedown', 'mousemove', 'mouseup', 'mouseover', 'mouseout']) {
+    container.addEventListener(type, (e) => tour?.kind === 'path' && e.stopImmediatePropagation(), { capture: true, passive: true });
+  }
   // 1本指/マウス: 左右で回り込み・上下で視線 (一人称) か高さ、2本指: ピンチで距離
   const pointers = new Map();
   let pinchDist = null;

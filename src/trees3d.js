@@ -14,10 +14,8 @@ const trees3d = (() => {
   const CELL = 1 / 2 ** 22; // 1 マスの幅 (世界の幅を 1 とする)。標高タイル z14 の 1 画素と同じ
   const CHUNK = 32; // 何マスごとにまとめて描くか
   const REACH = 1100; // 木を立てる範囲 (m)
-  const MIN_REACH = 300;
   const FULL = 0.4; // 範囲のこの割合までは全部の木を、その先は遠いほどまばらに立てる
   const CLEARANCE = { run: 13, lift: 8, building: 4 }; // 中心線や壁から木までの距離 (m)
-  const SLOW_FRAME = 45; // 1 コマがこれより長くかかり続けたら、範囲を狭める (ms)
   const BUILD_TIME = 6; // 木の用意を続けてよい時間 (ms)
   const SHADOW_REACH = 260; // 影を描く範囲 (m)
   const TILE = 512; // 絵 1 枚の大きさ (画素)
@@ -629,22 +627,6 @@ const trees3d = (() => {
     return { group, update, dispose };
   }
 
-  // ------------------------------------------------------------------ 重いときは範囲を狭める
-
-  let lastFrame = 0;
-  let slow = 0;
-  function watchSpeed() {
-    const now = performance.now();
-    const dt = now - lastFrame;
-    lastFrame = now;
-    if (!api.autoReach || api.reach <= MIN_REACH || dt > 500) return; // 止まっている間は描き直さないので、長い間隔は数えない
-    slow = Math.max(0, slow + (dt > SLOW_FRAME ? 1 : -1));
-    if (slow > 40) {
-      api.reach = Math.max(MIN_REACH, api.reach * 0.7);
-      slow = 0;
-    }
-  }
-
-  const api = { prepare, create, watchSpeed, drawAtlas, randomFrom, makeShadowMaterial, TREE_SIZE, REACH, enabled: true, autoReach: true, reach: REACH, drawn: 0, ready: false };
+  const api = { prepare, create, drawAtlas, randomFrom, makeShadowMaterial, TREE_SIZE, REACH, enabled: true, reach: REACH, drawn: 0, ready: false };
   return api;
 })();

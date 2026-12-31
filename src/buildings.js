@@ -16,7 +16,6 @@ const DEM_ZOOM = 14;
 const BURY = 15; // 地形の細かい凸凹で建物が浮かないよう、壁を地面の下まで伸ばす (m)
 const EAVE = 0.5; // 傾斜屋根の軒の出 (m)
 const POI_MIN_ZOOM = 14.5;
-const SLOW_REACH = 600; // 木を描く範囲がこれより狭まったら、動きが重い端末とみなす (m)
 const LIFT_MIN_ZOOM = 13;
 
 const buildings3d = (() => {
@@ -764,8 +763,8 @@ const buildings3d = (() => {
       camera.projectionMatrix = vp.multiply(model).scale(new THREE.Vector3(1, rise, 1));
       const exag = map.getTerrain()?.exaggeration ?? 1;
       for (const m of peakMeshes) landmarks3d.update(THREE, m, camera.projectionMatrix, exag);
-      if (tour) trees3d.watchSpeed();
-      const slow = trees3d.reach < SLOW_REACH; // 動きが重い端末では、雪面と木の影を省く
+      if (tour) speed.watch();
+      const slow = speed.low; // 動きが重い端末では、雪面と木の影を省く
       if (forest) {
         forest.group.visible = trees3d.enabled;
         if (trees3d.enabled) {
@@ -826,9 +825,9 @@ const buildings3d = (() => {
     const zoom = map.getZoom();
     const show = zoom >= POI_MIN_ZOOM && pois.length > 0;
     document.body.classList.toggle('show-pois', show);
-    if (document.body.classList.contains('hide-area-labels')) return; // フライト中などは隠れている
     const keep = new Set();
-    if (show) {
+    // フライト中などは出さない (隠すだけだと、札が地図の奥行きを読み続けて重い)
+    if (show && !document.body.classList.contains('hide-area-labels')) {
       const { clientWidth: w, clientHeight: h } = map.getContainer();
       const c = map.getCenter();
       const reach = 3000 * 2 ** (15 - zoom);
@@ -938,6 +937,7 @@ const buildings3d = (() => {
 
   return {
     load,
+    updatePois,
     elevations, // [経度, 緯度] の並び → 標高 (m) の並び。頂上から麓までの道のり探しでも使う
     // 地形の誇張を変えたとき (スライダーを動かしている間は作り直さない)
     refresh() {

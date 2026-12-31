@@ -29,7 +29,7 @@ async function shoot(s) {
   if (s.park) await page.waitForFunction(() => buildings3d.parkReady, null, { timeout: 120000 });
   if (s.peaks) await page.waitForFunction(() => buildings3d.peaksReady, null, { timeout: 120000 });
   await page.evaluate(() => { document.getElementById('autohide-toggle').checked = false; }); // 撮影では表示を残す
-  await page.evaluate(() => { trees3d.autoReach = false; }); // ソフトウェア描画は遅いので、木の範囲を自動で狭めさせない
+  await page.evaluate(() => { speed.auto = false; }); // ソフトウェア描画は遅いので、木の範囲を自動で狭めさせない
   for (const key of ['season', 'time', 'weather']) if (s[key]) await page.$eval(`[data-${key}=${s[key]}]`, (b) => b.click());
   if (s.hidePanel) await page.evaluate(() => document.getElementById('panel').classList.add('collapsed'));
   await page.evaluate((s) => {
