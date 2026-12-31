@@ -233,7 +233,7 @@ $('cmp-fov').addEventListener('input', (e) => {
   });
   container.addEventListener('pointermove', (e) => {
     if (!last || last.id !== e.pointerId || !compare.active) return;
-    const fovPerPx = map.getVerticalFieldOfView() / container.clientHeight;
+    const fovPerPx = map.getVerticalFieldOfView() / map.getCanvas().clientHeight;
     compare.vp.bearing -= (e.clientX - last.x) * fovPerPx;
     compare.vp.look = clampLook(compare.vp.look + (e.clientY - last.y) * fovPerPx);
     last = { x: e.clientX, y: e.clientY, id: e.pointerId };

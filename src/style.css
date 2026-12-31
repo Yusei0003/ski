@@ -237,6 +237,8 @@ body.free-look #info-now { display: flex; }
 .free-look-hint { display: none; }
 body.free-look .free-look-hint { display: block; }
 body.free-look #map { cursor: grab; }
+/* 地図の通常操作を止めると、なぞる操作をブラウザが画面の移動として横取りし、すぐに途切れてしまうのを防ぐ */
+body:is(.free-look, .compare-view) #map :is(.maplibregl-canvas-container, .maplibregl-canvas) { touch-action: none; }
 
 /* フライト中の視点コントローラー */
 #flight-hud {
@@ -534,3 +536,22 @@ body.hide-area-labels .area-label { display: none; }
 .poi-marker .poi-name:empty { display: none; }
 body.show-pois .poi-marker { display: flex; }
 body.hide-area-labels .poi-marker { display: none; }
+
+/* 表示を消して景色だけにする (地図の出典 ⓘ は残す) */
+body.ui-hidden :is(#panel, #info, #compare, #flight-hud, .area-label, .poi-marker, .hover-popup, .maplibregl-ctrl-top-right, .maplibregl-ctrl-scale) { display: none; }
+#ui-hint {
+  position: absolute;
+  left: 50%;
+  bottom: max(48px, calc(env(safe-area-inset-bottom) + 40px));
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 14px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  border-radius: 18px;
+  background: rgba(20, 30, 45, 0.72);
+  color: #fff;
+  font-size: 13px;
+  pointer-events: none;
+}
+#ui-hint:empty { display: none; }

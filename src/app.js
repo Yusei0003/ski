@@ -948,6 +948,21 @@ const map = new maplibregl.Map({
 });
 
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+map.addControl(
+  {
+    onAdd() {
+      const group = document.createElement('div');
+      group.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+      group.innerHTML =
+        '<button id="hide-ui-map" type="button" title="表示を消して景色だけ見る (H)" aria-label="表示を消して景色だけ見る">' +
+        '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 20 20 4"/></svg></button>';
+      return group;
+    },
+    onRemove() {},
+  },
+  'top-right',
+);
 map.addControl(new maplibregl.ScaleControl(), 'bottom-right');
 map.addControl(
   new maplibregl.AttributionControl({
@@ -1970,6 +1985,49 @@ async function startPathTour(item, from = 0) {
   };
   tour.frame = requestAnimationFrame(step);
 }
+
+// ---------------------------------------------------------------------------
+// 表示を消す (パネル・ボタン・名前を隠して景色だけにする。地図の出典 ⓘ は残す)
+// ---------------------------------------------------------------------------
+
+let uiHidden = false;
+let uiHintTimer = 0;
+function setUiHidden(on) {
+  uiHidden = on;
+  document.body.classList.toggle('ui-hidden', on);
+  for (const id of ['lift-labels', 'run-labels']) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'none' : 'visible');
+  }
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  $('ui-hint').textContent = !on ? '' : touch ? '画面をタップすると、表示が戻ります' : '画面をクリックするか H キーで、表示が戻ります';
+  clearTimeout(uiHintTimer);
+  if (on) uiHintTimer = setTimeout(() => ($('ui-hint').textContent = ''), 3500);
+}
+for (const id of ['hide-ui', 'hide-ui-map']) $(id).addEventListener('click', () => setUiHidden(true));
+
+{
+  // 消している間のタップは、コースを選ばずに表示を戻す。なぞって見回したとき (指が動いたとき) は戻さない
+  const container = map.getCanvasContainer();
+  let down = null;
+  container.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }), true);
+  container.addEventListener(
+    'click',
+    (e) => {
+      if (!uiHidden) return;
+      e.stopImmediatePropagation();
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) setUiHidden(false);
+    },
+    true,
+  );
+}
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea')) return;
+  if (e.code === 'KeyH') setUiHidden(!uiHidden);
+  else if (e.code === 'Escape' && uiHidden) {
+    e.stopImmediatePropagation(); // 先に表示を戻す。滑走・乗車は、もう一度押すと終わる
+    setUiHidden(false);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // フライト中のカメラ (視点モード + ドラッグによる視点操作)

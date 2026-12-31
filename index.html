@@ -107,6 +107,9 @@
     </div>
   </div>
 
+  <!-- 画面の表示を消したときに、戻し方を少しの間だけ出す -->
+  <p id="ui-hint" role="status"></p>
+
   <aside id="panel">
     <header>
       <h1>3D空中飛行アプリ</h1>
@@ -165,6 +168,10 @@
           <button id="tilt-up" aria-label="上から見る">⤒ 上へ</button>
           <button id="tilt-down" aria-label="横から見る">⤓ 下へ</button>
         </div>
+      </section>
+
+      <section>
+        <button id="hide-ui" class="wide-btn">👁 表示を消して景色だけ見る</button>
       </section>
 
       <section>
