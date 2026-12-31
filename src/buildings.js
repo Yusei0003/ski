@@ -29,7 +29,7 @@ const buildings3d = (() => {
   let liftData = null; // 地面の高さまで調べたリフト (lifts3d.prepare の結果)
   let liftMesh = null; // lifts3d.build の結果
   let peakData = null; // 有名な山の標高と写真 (landmarks3d.prepare の結果)
-  let peakMesh = null;
+  let peakMeshes = [];
   let season = 'winter';
   let token = 0;
 
@@ -624,16 +624,16 @@ const buildings3d = (() => {
 
   let peakKey = null; // 作ってある山の [データ, 季節]。起伏の強調は描くときに渡すので、作り直さない
   function rebuildPeaks() {
-    if (peakMesh && peakKey[0] === peakData && peakKey[1] === season) return;
-    if (peakMesh) {
-      scene.remove(peakMesh);
-      landmarks3d.dispose(peakMesh);
-      peakMesh = null;
-    }
-    if (!peakData) return;
+    if (peakKey?.[0] === peakData && peakKey?.[1] === season) return;
     peakKey = [peakData, season];
-    peakMesh = landmarks3d.build(THREE, peakData, origin, season === 'winter');
-    scene.add(peakMesh);
+    for (const m of peakMeshes) {
+      scene.remove(m);
+      landmarks3d.dispose(m);
+    }
+    peakMeshes = (peakData?.meshes || []).map((d) => landmarks3d.build(THREE, d, origin, season === 'winter'));
+    if (peakMeshes.length) scene.add(...peakMeshes);
+    if (peakData?.drapes.length) landmarks3d.showDrapes(peakData.drapes, season === 'winter');
+    else landmarks3d.clearDrapes();
   }
 
   function rebuildLifts() {
@@ -674,7 +674,7 @@ const buildings3d = (() => {
     },
     render(gl, args) {
       const zoom = map.getZoom();
-      if (!(mesh || liftMesh || peakMesh) || zoom < 11.5) return;
+      if (!(mesh || liftMesh || peakMeshes.length) || zoom < 11.5) return;
       if (liftMesh) {
         liftMesh.group.visible = zoom > LIFT_MIN_ZOOM;
         const { clientWidth, clientHeight } = map.getContainer();
@@ -688,7 +688,7 @@ const buildings3d = (() => {
       const vp = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix);
       const model = new THREE.Matrix4().fromArray(map.transform.getMatrixForModel(origin, 0));
       camera.projectionMatrix = vp.multiply(model);
-      if (peakMesh) landmarks3d.update(THREE, peakMesh, camera.projectionMatrix, map.getTerrain()?.exaggeration ?? 1);
+      for (const m of peakMeshes) landmarks3d.update(THREE, m, camera.projectionMatrix, map.getTerrain()?.exaggeration ?? 1);
       renderer.resetState();
       renderer.render(scene, camera);
     },
@@ -789,7 +789,7 @@ const buildings3d = (() => {
       map.triggerRepaint();
     });
     landmarks3d.prepare(resort, demTile).then((prepared) => {
-      if (my !== token || !prepared) return;
+      if (my !== token) return;
       peakData = prepared;
       rebuildPeaks();
       map.triggerRepaint();
@@ -830,7 +830,7 @@ const buildings3d = (() => {
       return liftMesh ? liftMesh.profiles : [];
     },
     get peaksReady() {
-      return !!peakMesh;
+      return !!peakData;
     },
     get count() {
       return state?.ground ? state.ground.filter(Boolean).length : 0;

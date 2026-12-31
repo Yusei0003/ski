@@ -1,4 +1,4 @@
-// resorts.js の各エリアについて OpenStreetMap からコース・リフト・スキー場範囲を取得し、
+// src/resorts.js の各エリアについて OpenStreetMap からコース・リフト・スキー場範囲を取得し、
 // data/<id>.js に保存する。GitHub Actions (.github/workflows/update-osm-data.yml) から週1回実行される。
 //
 //   node scripts/fetch-osm-data.mjs            全エリア
@@ -21,7 +21,7 @@ const WAIT_MS = Number(process.env.WAIT_MS ?? 1000); // 待ち時間の単位 (�
 async function loadBrowserScripts() {
   const context = { window: {} };
   vm.createContext(context);
-  for (const file of ['resorts.js', 'osm-query.js']) {
+  for (const file of ['src/resorts.js', 'src/osm-query.js']) {
     vm.runInContext(await readFile(path.join(ROOT, file), 'utf8'), context, { filename: file });
   }
   return context.window;

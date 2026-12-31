@@ -7,6 +7,7 @@
 //   色   … 航空写真に陰影を付けたもの。冬は森林限界から上を雪で白くする
 //   境目 … 山裾 (mesh.fade の標高) と周囲 (mesh.radius) に向かって透明にし、下の地図になじませる。
 //          カメラが山に近づいたときも、地図の地形の方が細かいので透明にする
+// スキー場のある山 (landmarks の drape) は、コースの線が隠れないよう、雪と陰影だけを線の下に敷く。
 // 描画は buildings.js が受け持つ (同じ three.js の画面に重ねる)。
 // ---------------------------------------------------------------------------
 
@@ -31,14 +32,30 @@ const landmarks3d = (() => {
       () => null,
     );
 
-  // 山の範囲の標高と航空写真を読み込む。demTile(x, y, z) は 256×256 の標高 (m) を返す
+  // 範囲が重なる山をまとめる (離れた山を1枚にすると、間の無駄な範囲まで読み込むため)
+  function groupPeaks(peaks) {
+    const groups = [];
+    for (const p of peaks) {
+      const near = groups.filter((g) => g.some((q) => distance(p.lngLat, q.lngLat) < p.range.radius + q.range.radius));
+      for (const g of near) groups.splice(groups.indexOf(g), 1);
+      groups.push([p, ...near.flat()]);
+    }
+    return groups;
+  }
+
+  // エリアの有名な山を読み込む。demTile(x, y, z) は 256×256 の標高 (m) を返す
   async function prepare(resort, demTile) {
-    const peaks = (resort.landmarks || []).filter((l) => l.mesh);
-    if (!peaks.length) return null;
+    const pick = (key) => (resort.landmarks || []).filter((l) => l[key]).map((l) => ({ ...l, range: l[key] }));
+    const load = (key) => Promise.all(groupPeaks(pick(key)).map((g) => loadGroup(resort, g, demTile)));
+    const [meshes, drapes] = await Promise.all([load('mesh'), load('drape')]);
+    return { meshes: meshes.filter(Boolean), drapes: drapes.filter(Boolean) };
+  }
+
+  async function loadGroup(resort, peaks, demTile) {
     const meter = maplibregl.MercatorCoordinate.fromLngLat(peaks[0].lngLat).meterInMercatorCoordinateUnits() * N; // 1m の画素数
     const spots = peaks.map((l) => {
       const [x, y] = toPixel(l.lngLat);
-      return { x, y, r: l.mesh.radius * meter, fade: l.mesh.fade };
+      return { x, y, r: l.range.radius * meter, fade: l.range.fade };
     });
     const x0 = Math.floor(Math.min(...spots.map((s) => s.x - s.r)));
     const y0 = Math.floor(Math.min(...spots.map((s) => s.y - s.r)));
@@ -88,33 +105,43 @@ const landmarks3d = (() => {
     return { x0, y0, w, h, height, photo, alpha, azimuth, metersPerPixel: 1 / meter, top: Math.max(...peaks.map((l) => l.elevation)) };
   }
 
-  // 航空写真に陰影と雪を付けた画像 (RGBA)
-  function paint(d, winter) {
-    const { w, h, height, photo, alpha } = d;
-    const out = new Uint8Array(w * h * 4);
+  // 画素ごとの傾き (高さ/距離) と光の当たり方 (0〜1)
+  function shader(d) {
+    const { w, h, height } = d;
     const lx = Math.cos(d.azimuth) * 0.77;
     const ly = Math.sin(d.azimuth) * 0.77;
     const lz = 0.64; // 光の高さ (約40度)
+    return (x, y) => {
+      const xa = Math.max(0, x - 1);
+      const xb = Math.min(w - 1, x + 1);
+      const ya = Math.max(0, y - 1);
+      const yb = Math.min(h - 1, y + 1);
+      const gx = (height[y * w + xb] - height[y * w + xa]) / ((xb - xa) * d.metersPerPixel);
+      const gy = (height[yb * w + x] - height[ya * w + x]) / ((yb - ya) * d.metersPerPixel);
+      const slope = Math.hypot(gx, gy);
+      return { slope, light: Math.max(0, (-gx * lx - gy * ly + lz) / Math.sqrt(1 + slope * slope)) };
+    };
+  }
+  const snowAt = (d, i) => smooth(0.35, 0.62, d.height[i] / d.top); // 森林限界から上ほど 1
+  const rockAt = (slope) => smooth(0.95, 1.7, slope) * 0.45; // 雪の付かない急な岩場
+
+  // 航空写真に陰影と雪を付けた画像 (RGBA)
+  function paint(d, winter) {
+    const { w, h, photo, alpha } = d;
+    const out = new Uint8Array(w * h * 4);
+    const shade = shader(d);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
-        const a = alpha[i];
-        const xa = Math.max(0, x - 1);
-        const xb = Math.min(w - 1, x + 1);
-        const ya = Math.max(0, y - 1);
-        const yb = Math.min(h - 1, y + 1);
-        const gx = (height[y * w + xb] - height[y * w + xa]) / ((xb - xa) * d.metersPerPixel);
-        const gy = (height[yb * w + x] - height[ya * w + x]) / ((yb - ya) * d.metersPerPixel);
-        const slope = Math.hypot(gx, gy);
-        const light = Math.max(0, (-gx * lx - gy * ly + lz) / Math.sqrt(1 + slope * slope)); // 0〜1
+        const { slope, light } = shade(x, y);
         let r = photo[i * 3];
         let g = photo[i * 3 + 1];
         let b = photo[i * 3 + 2];
         if (winter) {
           const lum = (r * 0.3 + g * 0.59 + b * 0.11) / 255;
           const forest = 130 + 110 * lum; // 雪の積もった森
-          const snow = smooth(0.35, 0.62, height[i] / d.top);
-          const rock = smooth(0.95, 1.7, slope) * 0.45;
+          const snow = snowAt(d, i);
+          const rock = rockAt(slope);
           const v = (forest * (1 - snow) + 250 * snow) * (1 - rock) + 120 * rock;
           const t = smooth(0.1, 0.85, light); // 日なたは白く、日かげは青く
           r = v * (0.58 + 0.42 * t);
@@ -129,7 +156,7 @@ const landmarks3d = (() => {
         out[i * 4] = r;
         out[i * 4 + 1] = g;
         out[i * 4 + 2] = b;
-        out[i * 4 + 3] = a * 255;
+        out[i * 4 + 3] = alpha[i] * 255;
       }
     }
     return out;
@@ -230,5 +257,58 @@ const landmarks3d = (() => {
     mesh.material.dispose();
   }
 
-  return { prepare, build, update, dispose };
+  // ------------------------------------------------------------------ コースのある山 (drape)
+  // スキー場のある山に立体を重ねるとコースの線が隠れるので、地図の写真とコースの間に、雪と陰影だけの半透明の絵を敷く
+
+  function paintDrape(d, winter) {
+    const { w, h, alpha } = d;
+    const img = new ImageData(w, h);
+    const shade = shader(d);
+    const dark = winter ? [78, 112, 160] : [10, 25, 35];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (!alpha[i]) continue;
+        const { slope, light } = shade(x, y);
+        const shadow = (1 - smooth(0.15, 0.75, light)) * (winter ? 0.6 : 0.5);
+        const white = winter ? (0.2 + 0.55 * snowAt(d, i)) * (1 - rockAt(slope)) : 0;
+        const a = 1 - (1 - white) * (1 - shadow); // 白の上に影を重ねた不透明度
+        for (let c = 0; c < 3; c++) img.data[i * 4 + c] = a ? (dark[c] * shadow + 255 * white * (1 - shadow)) / a : 255;
+        img.data[i * 4 + 3] = a * alpha[i] * 255;
+      }
+    }
+    return img;
+  }
+
+  let drapeIds = [];
+  let drapeToken = 0;
+
+  function clearDrapes() {
+    drapeToken++;
+    for (const { id, url } of drapeIds) {
+      map.removeLayer(id);
+      map.removeSource(id);
+      URL.revokeObjectURL(url);
+    }
+    drapeIds = [];
+  }
+
+  async function showDrapes(drapes, winter) {
+    clearDrapes();
+    const my = drapeToken;
+    for (const [n, d] of drapes.entries()) {
+      const canvas = new OffscreenCanvas(d.w, d.h);
+      canvas.getContext('2d').putImageData(paintDrape(d, winter), 0, 0);
+      const blob = await canvas.convertToBlob();
+      if (my !== drapeToken) return;
+      const corner = (px, py) => new maplibregl.MercatorCoordinate((d.x0 + px) / N, (d.y0 + py) / N).toLngLat().toArray();
+      const id = `landmark-drape-${n}`;
+      const url = URL.createObjectURL(blob);
+      map.addSource(id, { type: 'image', url, coordinates: [corner(0, 0), corner(d.w, 0), corner(d.w, d.h), corner(0, d.h)] });
+      map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-fade-duration': 0 } }, 'run-areas-snow');
+      drapeIds.push({ id, url });
+    }
+  }
+
+  return { prepare, build, update, dispose, showDrapes, clearDrapes };
 })();

@@ -38,12 +38,12 @@ jobs:
         run: |
           npx --yes http-server@14.1.1 -p 8080 -s &
           sleep 3
-          node scripts/screenshot.mjs http://localhost:8080 screenshots "$SHOTS"
+          node scripts/screenshot.mjs http://localhost:8080 docs/screenshots "$SHOTS"
 
       - name: コミット
         if: always() # 一部の撮影に失敗しても、撮れた分は残す
         run: |
-          git add screenshots/
+          git add docs/screenshots/
           if git diff --cached --quiet; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

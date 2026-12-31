@@ -316,7 +316,7 @@ async function makeCompareImage() {
     ctx.fillText(title, 36, 62, W - 72);
     ctx.fillStyle = '#9fb6d0';
     ctx.font = '26px system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif';
-    ctx.fillText('実際の景色 vs 3Dビューア', 36, 94);
+    ctx.fillText('実際の景色 vs 3D空中飛行アプリ', 36, 94);
 
     const gap = 8;
     const bodyH = H - HEAD - FOOT;
@@ -334,7 +334,7 @@ async function makeCompareImage() {
     drawCover(ctx, compare.photo, ...a);
     drawCover(ctx, shot, ...b);
     drawTag(ctx, '📷 実際の写真', a[0] + 20, a[1] + 20);
-    drawTag(ctx, '🗻 3Dビューア', b[0] + 20, b[1] + 20);
+    drawTag(ctx, '🗻 3D空中飛行アプリ', b[0] + 20, b[1] + 20);
 
     // 出典 (国土地理院・OpenStreetMap の利用条件)
     ctx.fillStyle = '#8aa0b8';

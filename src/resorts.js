@@ -6,6 +6,7 @@
 //   center … OSM に範囲が無いときの代わりの位置 (おおよその座標)
 // landmarks は「写真と比べる」で向きを合わせる目印の山 (lngLat: [経度, 緯度], elevation: 標高m, 位置はおおよそ)
 //   mesh … (任意) 遠くからでもくっきり見せる山。radius: 山頂からの範囲 m, fade: [これより低いと地図のまま, これより高いと全部重ねる] 標高 m
+//   drape … (任意) mesh と同じ指定で、スキー場のある山に使う。コースの線が隠れないよう、線の下に雪と陰影だけを敷く
 //
 //   lifts  … (任意) リフト名と照合する正規表現。OSM の範囲が複数のスキー場をまとめて囲んでいる場合
 //            (ニセコユナイテッドなど)、名前で振り分けたリフトに一番近いスキー場へコースを割り当てる
@@ -79,7 +80,7 @@ window.RESORTS = [
     ],
     landmarks: [
       { name: '羊蹄山', lngLat: [140.8114, 42.8267], elevation: 1898, mesh: { radius: 7000, fade: [350, 750] } },
-      { name: 'ニセコアンヌプリ', lngLat: [140.6564, 42.8753], elevation: 1308 },
+      { name: 'ニセコアンヌプリ', lngLat: [140.6564, 42.8753], elevation: 1308, drape: { radius: 5500, fade: [350, 700] } },
     ],
   },
   {
@@ -99,7 +100,7 @@ window.RESORTS = [
     areas: [{ name: '安比高原スキー場', match: /安比|appi/i, center: [140.98, 39.95] }],
     landmarks: [
       { name: '岩手山', lngLat: [141.0011, 39.8522], elevation: 2038, mesh: { radius: 8500, fade: [750, 1200] } },
-      { name: '八幡平', lngLat: [140.8542, 39.9578], elevation: 1613 },
+      { name: '八幡平', lngLat: [140.8542, 39.9578], elevation: 1613, mesh: { radius: 7500, fade: [900, 1200] } },
     ],
   },
 ];
