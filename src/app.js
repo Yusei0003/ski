@@ -211,15 +211,39 @@ function makePathSampler(coords) {
 
 const buildQuery = window.buildOsmQuery; // osm-query.js
 
+// 今は動いていないリフトを除き、架け替えられたリフトの名前などを直す (resorts.js の closedLifts / renewedLifts)。
+// 一覧・地図の線・立体のワイヤーや乗り場の名前がすべて同じ結果になるよう、データを読んだ直後にここを通す。
+function withCurrentLifts(id, osm) {
+  const { closedLifts = {}, renewedLifts = {} } = window.RESORTS.find((r) => r.id === id) || {};
+  const elements = [];
+  for (const el of osm.elements) {
+    const tags = el.tags || {};
+    if (el.type !== 'way' || !tags.aerialway) {
+      elements.push(el);
+      continue;
+    }
+    if (closedLifts[el.id] || tags.disused === 'yes' || tags.abandoned === 'yes') continue;
+    const renewed = renewedLifts[el.id];
+    if (!renewed) {
+      elements.push(el);
+      continue;
+    }
+    const merged = Object.entries({ ...tags, ...renewed }).filter(([, value]) => value !== null);
+    elements.push({ ...el, tags: Object.fromEntries(merged) });
+  }
+  return { ...osm, elements };
+}
+
 // GitHub Actions が週1回保存している data/<id>.js を読む (無ければ null)。
 // fetch() で JSON を読む方法だとファイルを直接開いた (file://) ときにブラウザに拒否されるため、
 // <script> タグで読み込み、data/<id>.js が window.SKI_DATA[id] にデータを入れる形にしている。
 function fetchBundledData(id) {
   const loaded = () => {
     const data = window.SKI_DATA?.[id];
-    return data?.elements?.length ? data : null;
+    return data?.elements?.length ? withCurrentLifts(id, data) : null;
   };
-  if (loaded()) return Promise.resolve(loaded());
+  const data = loaded();
+  if (data) return Promise.resolve(data);
   return new Promise((resolve) => {
     const script = document.createElement('script');
     // 公開サーバーでは古いデータがキャッシュされ続けないよう1時間ごとに URL を変える
@@ -1055,6 +1079,7 @@ async function selectResort(resort) {
     }
   }
   if (token !== loadToken) return;
+  if (!bundled) osm = withCurrentLifts(resort.id, osm); // 保存済みデータは読み込み時に済んでいる
 
   const features = toFeatures(osm);
   const areaList = buildAreas(osm, resort, features);
@@ -1511,7 +1536,10 @@ let tour = null; // { frame, onStop }
 function stopTour() {
   if (!tour) return;
   cancelAnimationFrame(tour.frame);
-  if (tour.kind === 'path') setFreeLook(false);
+  if (tour.kind === 'path') {
+    setFreeLook(false);
+    setCameraMode('pov'); // 次の滑走・乗車はまた一人称から
+  }
   tour = null;
   stopBtn.disabled = true;
   $('orbit').classList.remove('active');
@@ -1586,7 +1614,7 @@ async function startPathTour(item) {
     if (d >= path.total) {
       stopTour();
       setStatus(`到着: ${item.name}`);
-      map.easeTo({ pitch: 60, zoom: map.getZoom() - 1.5, duration: 2000 });
+      map.easeTo({ pitch: 60, zoom: Math.min(map.getZoom() - 1.5, 15), duration: 2000 });
       return;
     }
 
@@ -1636,12 +1664,12 @@ async function startPathTour(item) {
 // ---------------------------------------------------------------------------
 
 const CAMERA_MODES = {
-  chase: { label: '後ろから', dist: 160, yaw: 0, height: 50 },
   pov: { label: '一人称', dist: 0, yaw: 0, height: 4 },
+  chase: { label: 'ドローン', dist: 160, yaw: 0, height: 50 }, // 後ろの少し上からついて行く
   side: { label: '横から', dist: 230, yaw: 90, height: 60 },
   top: { label: '上空から', dist: 70, yaw: 0, height: 420 },
 };
-let cameraMode = 'chase';
+let cameraMode = 'pov'; // 滑走・乗車は一人称で始まる。ほかの視点はボタンで切り替える
 // ドラッグ・ホイール・ボタン・キーで加える視点のずれ
 //   yaw … 滑走者の周りを回り込む角度 / heightScale … 高さの倍率 / distScale … 距離の倍率
 //   tilt … 視線 (+ で遠くの山や空のほう、- で足元のほう)
@@ -1719,6 +1747,8 @@ function setCameraMode(mode) {
   cameraMode = mode;
   resetFreeLook();
   document.querySelectorAll('[data-camera]').forEach((b) => b.classList.toggle('active', b.dataset.camera === mode));
+  $('hud-drone').classList.toggle('active', mode === 'chase');
+  $('hud-drone').setAttribute('aria-pressed', String(mode === 'chase'));
 }
 
 function resetFreeLook() {
@@ -1912,6 +1942,7 @@ holdButton($('hud-near'), (dt) => adjustDistance(Math.exp(-dt * 1.2)));
 holdButton($('hud-far'), (dt) => adjustDistance(Math.exp(dt * 1.2)));
 holdButton($('hud-look-up'), (dt) => adjustTilt(dt * 0.6));
 holdButton($('hud-look-down'), (dt) => adjustTilt(-dt * 0.6));
+$('hud-drone').addEventListener('click', () => setCameraMode(cameraMode === 'chase' ? 'pov' : 'chase'));
 $('hud-pause').addEventListener('click', togglePause);
 $('hud-reset').addEventListener('click', resetFreeLook);
 $('hud-stop').addEventListener('click', stopTour);

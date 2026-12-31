@@ -10,6 +10,10 @@
 //
 //   lifts  … (任意) リフト名と照合する正規表現。OSM の範囲が複数のスキー場をまとめて囲んでいる場合
 //            (ニセコユナイテッドなど)、名前で振り分けたリフトに一番近いスキー場へコースを割り当てる
+// closedLifts  … (任意) 今は動いていないリフト。アプリのどこにも出さない。{ OSM の way の ID: 理由 }
+//   雪不足・時間外・営業期間外で止まっているだけのものは入れない。
+//   OSM で disused=yes / abandoned=yes になっているリフトは、ここに書かなくても出ない。
+// renewedLifts … (任意) 架け替えられたが OSM が古い名前のままのリフト。{ ID: 上書きするタグ (null で消す) }
 // OSM 上でここに無い名前付きのスキー場が見つかった場合は、その名前で自動的に追加される。
 // 新しいエリアはここに追加すれば一覧に表示される。
 window.RESORTS = [
@@ -22,6 +26,16 @@ window.RESORTS = [
     buildings: true, // 建物を立体表示する (data/hakuba-buildings.js)
     // OSM に高さが無い主な建物の補正 (名前と照合)。階数は宿泊・会場案内サイトの記載による
     buildingOverrides: [{ match: /白馬東急ホテル/, levels: 5 }],
+    // 2026-12-31 に各スキー場の公式サイトで確認
+    closedLifts: {
+      309732717: '栂池第1ペア: 2026-27 シーズンは運行休止',
+    },
+    renewedLifts: {
+      // 旧「ノア」は 2024 年に引退。新ゴンドラはほぼ真横に平行して架けられたので、線はそのまま使う
+      309728747: { name: '岩岳ゴンドラリフト', 'name:en': 'Iwatake Gondola', 'aerialway:occupancy': '10' },
+      // 旧「ハンの木第3クワッド」を 6 人乗りに架け替え (2026-27)
+      206496285: { name: 'T3', 'name:en': 'T3', 'aerialway:occupancy': '6', 'aerialway:duration': '5' },
+    },
     areas: [
       { name: '白馬コルチナスキー場', match: /コルチナ|cortina/i, center: [137.882, 36.779] },
       { name: '白馬乗鞍温泉スキー場', match: /乗鞍|norikura/i, center: [137.87, 36.77] },
@@ -55,6 +69,20 @@ window.RESORTS = [
       { match: /Hinode Hills/, levels: 6 },
       { match: /Green Leaf/, levels: 5 },
     ],
+    // 2026-12-31 に各スキー場の公式サイトで確認
+    closedLifts: {
+      194602316: '森のチェア: 2026年12月開業の「新森のゴンドラ」に置き換え',
+    },
+    renewedLifts: {
+      // ペアから 4 人乗りに架け替え (2026-27)
+      22650071: {
+        name: 'エース第3クワッド',
+        'name:ja': 'エース第3クワッド',
+        'name:en': 'Ace Quad #3',
+        'aerialway:occupancy': '4',
+        'aerialway:duration': null,
+      },
+    },
     areas: [
       // OSM ではユナイテッドの4スキー場が1つの範囲にまとまっているので、リフト名で振り分ける
       { name: 'ニセコHANAZONOリゾート', match: /花園|hanazono/i, center: [140.69, 42.885], lifts: /花園|hanazono/i },
@@ -97,6 +125,10 @@ window.RESORTS = [
       // 3階が最上階 (大浴場が最上階の3階にあると紹介されている)
       { match: /InterContinental|インターコンチネンタル/, levels: 3, levelHeight: 4 },
     ],
+    // 2026-12-31 に公式サイトで確認
+    closedLifts: {
+      261598043: 'セントラル第3リフト: 新ゴンドラの建設に伴い撤去',
+    },
     areas: [{ name: '安比高原スキー場', match: /安比|appi/i, center: [140.98, 39.95] }],
     landmarks: [
       { name: '岩手山', lngLat: [141.0011, 39.8522], elevation: 2038, mesh: { radius: 8500, fade: [750, 1200] } },
