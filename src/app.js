@@ -220,14 +220,42 @@ function withCleanNames(el) {
   return { ...el, tags: Object.fromEntries(Object.entries(el.tags).map(clean)) };
 }
 
+// 公式と違う名前や、名前の無い線に、公式の名前を付ける (resorts.js の names / slopes)
+function withOfficialNames({ names = {}, slopes = {} }, elements) {
+  const table = new Map();
+  for (const [name, sources] of Object.entries(names)) for (const s of sources) table.set(s, { name });
+  for (const [name, ids] of Object.entries(slopes)) for (const s of ids) table.set(s, { name, slope: 'yes' });
+  return elements.map((el) => {
+    const tags = el.tags || {};
+    if (!tags.aerialway && !tags['piste:type']) return el;
+    const old = osmName(tags);
+    const fix = table.get(el.id) || table.get(old);
+    if (!fix) return el;
+    // 元の名前が英語なら、英語名として残す
+    const en = tags['name:en'] || (/^[A-Z][\x20-\x7e]+$/.test(old) ? old : '');
+    return { ...el, tags: { ...tags, name: fix.name, 'name:ja': fix.name, 'name:en': en, 'app:slope': fix.slope || '' } };
+  });
+}
+
+// OSM にまだ無い新しいリフトを足す (resorts.js の newLifts)
+const withNewLifts = ({ newLifts = [] }) =>
+  newLifts.map(({ tags, line }, i) => ({
+    type: 'way',
+    id: -1 - i, // OSM の ID (正の数) と重ならないように
+    tags: { aerialway: 'chair_lift', ...tags },
+    geometry: line.map(([lon, lat]) => ({ lat, lon })),
+  }));
+
 // 今は動いていないリフトを除き、架け替えられたリフトの名前などを直す (resorts.js の closedLifts / renewedLifts)。
 // コースの線のつなぎ替え (courseFixes) もここで行う。
 // 一覧・地図の線・立体のワイヤーや乗り場の名前がすべて同じ結果になるよう、データを読んだ直後にここを通す。
 function withCorrections(id, osm) {
-  const { closedLifts = {}, renewedLifts = {} } = window.RESORTS.find((r) => r.id === id) || {};
-  const elements = [];
-  for (const el of osm.elements.map(withCleanNames)) {
+  const resort = window.RESORTS.find((r) => r.id === id) || {};
+  const { closedLifts = {}, renewedLifts = {}, ignoredOutlines = [] } = resort;
+  const elements = withNewLifts(resort);
+  for (const el of withOfficialNames(resort, osm.elements.map(withCleanNames))) {
     const tags = el.tags || {};
+    if (ignoredOutlines.includes(el.id)) continue;
     if (el.type !== 'way' || !tags.aerialway) {
       elements.push(el);
       continue;
@@ -437,6 +465,7 @@ function toFeatures(osm) {
         kind: isArea ? 'run-area' : 'run',
         name,
         nameEn: nameEn(tags, name),
+        slope: tags['app:slope'] || '',
         difficulty: tags['piste:difficulty'] || '',
         color: diff.color,
         grooming: tags['piste:grooming'] || '',
@@ -612,7 +641,8 @@ function buildRunList(features) {
   const groups = new Map();
   for (const f of features) {
     if (f.properties.kind !== 'run') continue;
-    const key = f.properties.name + '|' + f.properties.difficulty + '|' + f.properties.area;
+    // ゲレンデ (面) の中の何本もの線は、つなぐと登り返してしまうので別々に扱う
+    const key = f.properties.name + '|' + f.properties.difficulty + '|' + f.properties.area + (f.properties.slope ? '|' + f.id : '');
     if (!groups.has(key)) groups.set(key, { ...f.properties, segments: [] });
     groups.get(key).segments.push(f.geometry.coordinates);
   }
@@ -620,7 +650,7 @@ function buildRunList(features) {
   for (const g of groups.values()) {
     for (const coords of chainSegments(g.segments)) {
       const length = lineLength(coords);
-      if (!g.name && length < 250) continue; // 名前の無い短い区間は一覧から除外
+      if ((!g.name || g.slope) && length < 250) continue; // 名前の無い短い区間や、ゲレンデの中の短い線は一覧から除外
       runs.push({
         kind: 'run',
         area: g.area,
