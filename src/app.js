@@ -1063,7 +1063,7 @@ $('trees-toggle').addEventListener('change', (e) => {
   map.triggerRepaint();
 });
 
-for (const resort of RESORTS) {
+for (const resort of RESORTS.filter((r) => !r.draft)) {
   const btn = document.createElement('button');
   btn.className = 'resort-btn';
   btn.dataset.id = resort.id;

@@ -17,22 +17,22 @@
 // courseFixes … (任意) OSM の線の引き方が実際の滑り方と違うコースの直し。{ コースの way の ID: { turn, finish } }
 //   turn   … この ID の線と交わる所で、そちらへ曲がって最後まで進む (元の線の残りは、名前のない別のコースにする)
 //   finish … 滑るときは、続けてこの ID のコースに合流して終わりまで進む
+// draft        … (任意) true の間は一覧に出さない (準備中のエリア。URL の ?resort= でだけ開ける)
 // OSM 上でここに無い名前付きのスキー場が見つかった場合は、その名前で自動的に追加される。
 // 新しいエリアはここに追加すれば一覧に表示される。
 window.RESORTS = [
   {
     id: 'hakuba',
     name: '白馬バレー',
-    sub: '長野県 / 白馬村・小谷村・大町市の10スキー場',
-    center: [137.82, 36.68],
-    bbox: [36.54, 137.73, 36.82, 137.91],
+    sub: '長野県 / 白馬村・小谷村の7スキー場',
+    center: [137.835, 36.715],
+    bbox: [36.64, 137.73, 36.82, 137.91], // 南は五竜まで
     buildings: true, // 建物を立体表示する (data/hakuba-buildings.js)
     // OSM に高さが無い主な建物の補正 (名前と照合)。階数は宿泊・会場案内サイトの記載による
     buildingOverrides: [{ match: /白馬東急ホテル/, levels: 5 }],
     // 2026-12-31 に各スキー場の公式サイトで確認
     closedLifts: {
       309732717: '栂池第1ペア: 2026-27 シーズンは運行休止',
-      324162817: '爺ガ岳 第4ペア: ほかの3本が動く中で運休が続く (長期休止かは未確認)',
     },
     renewedLifts: {
       // 旧「ノア」は 2024 年に引退。新ゴンドラはほぼ真横に平行して架けられたので、線はそのまま使う
@@ -48,9 +48,6 @@ window.RESORTS = [
       { name: '白馬八方尾根スキー場', match: /八方|happo/i, center: [137.818, 36.704] },
       { name: 'Hakuba47', match: /47/, center: [137.82, 36.675] },
       { name: 'エイブル白馬五竜', match: /五竜|goryu/i, center: [137.825, 36.664] },
-      { name: '白馬さのさかスキー場', match: /さのさか|佐野坂|sanosaka/i, center: [137.836, 36.623] },
-      { name: '鹿島槍スキー場', match: /鹿島槍|kashimayari/i, center: [137.829, 36.6] },
-      { name: '爺ガ岳スキー場', match: /爺|jiigatake/i, center: [137.798, 36.56] },
     ],
     landmarks: [
       { name: '白馬岳', lngLat: [137.7584, 36.7584], elevation: 2932, mesh: { radius: 5000, fade: [1900, 2200] } },
@@ -120,7 +117,7 @@ window.RESORTS = [
     name: '安比高原',
     sub: '岩手県八幡平市',
     center: [140.98, 39.95],
-    bbox: [39.9, 140.92, 40.01, 141.05],
+    bbox: [39.94, 140.92, 40.01, 141.05],
     buildings: true, // 建物を立体表示する (data/appi-buildings.js)
     // OSM に高さが無い・足りない主な建物の補正 (名前と照合)
     buildingOverrides: [
@@ -142,5 +139,93 @@ window.RESORTS = [
       { name: '岩手山', lngLat: [141.0011, 39.8522], elevation: 2038, mesh: { radius: 8500, fade: [750, 1200] } },
       { name: '八幡平', lngLat: [140.8542, 39.9578], elevation: 1613, mesh: { radius: 7500, fade: [900, 1200] } },
     ],
+  },
+  {
+    id: 'rusutsu',
+    draft: true,
+    name: 'ルスツ',
+    sub: '北海道 / 留寿都村',
+    center: [140.91, 42.745],
+    bbox: [42.69, 140.84, 42.8, 140.99],
+    buildings: true,
+    areas: [{ name: 'ルスツリゾート', match: /ルスツ|rusutsu/i, center: [140.91, 42.745] }],
+    landmarks: [],
+  },
+  {
+    id: 'hachimantai',
+    draft: true,
+    name: '八幡平リゾート',
+    sub: '岩手県 / 八幡平市',
+    center: [140.97, 39.9],
+    bbox: [39.86, 140.9, 39.94, 141.04],
+    buildings: true,
+    areas: [{ name: '八幡平リゾート', match: /八幡平|hachimantai|パノラマ|下倉/i, center: [140.97, 39.9] }],
+    landmarks: [],
+  },
+  {
+    id: 'iwatekogen',
+    draft: true,
+    name: '岩手高原',
+    sub: '岩手県 / 雫石町',
+    center: [140.93, 39.8],
+    bbox: [39.75, 140.86, 39.85, 141.01],
+    buildings: true,
+    areas: [{ name: '岩手高原スノーパーク', match: /岩手高原|iwate/i, center: [140.93, 39.8] }],
+    landmarks: [],
+  },
+  {
+    id: 'geto',
+    draft: true,
+    name: '夏油高原',
+    sub: '岩手県 / 北上市',
+    center: [140.92, 39.21],
+    bbox: [39.15, 140.84, 39.26, 141.0],
+    buildings: true,
+    areas: [{ name: '夏油高原スキー場', match: /夏油|geto/i, center: [140.92, 39.21] }],
+    landmarks: [],
+  },
+  {
+    id: 'tazawako',
+    draft: true,
+    name: '田沢湖',
+    sub: '秋田県 / 仙北市',
+    center: [140.77, 39.76],
+    bbox: [39.71, 140.68, 39.82, 140.85],
+    buildings: true,
+    areas: [{ name: 'たざわ湖スキー場', match: /(たざわ|田沢)湖|tazawa/i, center: [140.77, 39.76] }],
+    landmarks: [],
+  },
+  {
+    id: 'zao',
+    draft: true,
+    name: '蔵王温泉',
+    sub: '山形県 / 山形市',
+    center: [140.41, 38.16],
+    bbox: [38.1, 140.34, 38.21, 140.48],
+    buildings: true,
+    areas: [{ name: '蔵王温泉スキー場', match: /蔵王|zao/i, center: [140.41, 38.16] }],
+    landmarks: [],
+  },
+  {
+    id: 'nekoma',
+    draft: true,
+    name: 'ネコママウンテン',
+    sub: '福島県 / 磐梯町・北塩原村',
+    center: [140.03, 37.64],
+    bbox: [37.57, 139.95, 37.71, 140.11],
+    buildings: true,
+    areas: [{ name: 'ネコママウンテン', match: /ネコマ|猫魔|nekoma|アルツ|alts/i, center: [140.03, 37.64] }],
+    landmarks: [],
+  },
+  {
+    id: 'nozawa',
+    draft: true,
+    name: '野沢温泉',
+    sub: '長野県 / 野沢温泉村',
+    center: [138.46, 36.92],
+    bbox: [36.87, 138.4, 36.98, 138.53],
+    buildings: true,
+    areas: [{ name: '野沢温泉スキー場', match: /野沢|nozawa/i, center: [138.46, 36.92] }],
+    landmarks: [],
   },
 ];

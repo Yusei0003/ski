@@ -22,7 +22,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120 # 11 エリアで通常 10〜30 分。サーバーが混んでいるとさらに延びる
     steps:
       - uses: actions/checkout@v4
 
