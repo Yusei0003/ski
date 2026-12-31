@@ -465,7 +465,8 @@ function nameEn(tags, name) {
   return en && en !== name ? en : '';
 }
 
-function toFeatures(osm) {
+// guide: コースやリフトの説明に添える文 [{ match: 名前, text }] (src/resorts.js)
+function toFeatures(osm, guide = []) {
   const features = [];
   for (const el of osm.elements || []) {
     if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) continue;
@@ -473,6 +474,7 @@ function toFeatures(osm) {
     if (tags.landuse === 'winter_sports') continue; // スキー場の範囲は buildAreas で扱う
     const coords = el.geometry.map((g) => [g.lon, g.lat]);
     const name = osmName(tags);
+    const description = [tags.description, guide.find((g) => g.match.test(name))?.text].filter(Boolean).join(' ');
 
     if (tags.aerialway) {
       features.push({
@@ -487,7 +489,7 @@ function toFeatures(osm) {
           occupancy: tags['aerialway:occupancy'] || '',
           duration: tags['aerialway:duration'] || '',
           capacity: tags['aerialway:capacity'] || '',
-          description: tags.description || '',
+          description,
         },
       });
       continue;
@@ -509,7 +511,7 @@ function toFeatures(osm) {
         color: diff.color,
         grooming: tags['piste:grooming'] || '',
         lit: tags['piste:lit'] || tags.lit || '',
-        description: tags.description || '',
+        description,
         winding: !!el.bed,
       },
     });
@@ -1250,7 +1252,7 @@ async function selectResort(resort) {
   if (token !== loadToken) return;
   if (!bundled) osm = withCorrections(resort.id, osm); // 保存済みデータは読み込み時に済んでいる
 
-  const features = toFeatures(osm);
+  const features = toFeatures(osm, resort.guide);
   const areaList = buildAreas(osm, resort, features);
   for (const f of features) {
     const coords = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates;

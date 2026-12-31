@@ -6,7 +6,7 @@
 //   地面 … 国土地理院の標高タイル (地形の表示と同じ dem_png z14) を直接読んで、建物ごとの地面の高さを求める
 //   屋根 … roof:shape があればそれ、無ければ小さい建物は切妻・寄棟、大きい建物は平屋根。冬は雪が積もった色
 // 施設 (リフト乗り場・レストラン・ホテルなど) は名前付きのラベルを出す。
-// リフトのワイヤーと支柱 (lifts3d.js)・いすとゴンドラ (carriers3d.js)・木 (trees3d.js)・雪面 (snow3d.js)・
+// リフトのワイヤーと支柱 (lifts3d.js)・いすとゴンドラ (carriers3d.js)・木 (trees3d.js)・樹氷 (juhyo3d.js)・雪面 (snow3d.js)・
 // 遠くの有名な山 (landmarks3d.js)・霧と光 (effects3d.js) も、ここで同じ画面に描く。
 // app.js の map / current / GSI_DEM_URL などを使う。
 // ---------------------------------------------------------------------------
@@ -911,7 +911,7 @@ const buildings3d = (() => {
     });
     const showForest = async (buildings) => {
       const prepared = await trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort)], buildings);
-      if (prepared && my === token) setForest(trees3d.create(THREE, prepared, origin, elevationsAt));
+      if (prepared && my === token) setForest(trees3d.create(THREE, prepared, origin, elevationsAt, resort.juhyo));
     };
     const forestFailed = (e) => console.warn('木を表示できませんでした', e);
     if (!data?.elements?.length) {
