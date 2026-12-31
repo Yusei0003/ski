@@ -1830,8 +1830,8 @@ function elevationAt(lngLat, fallback) {
   return e == null || Number.isNaN(e) ? fallback : e;
 }
 
-// コースは標高の高い方から低い方へ、リフトは低い方から高い方へ進む
-async function startPathTour(item) {
+// コースは標高の高い方から低い方へ、リフトは低い方から高い方へ進む。from: 全長のどこから始めるか (0〜1。撮影で使う)
+async function startPathTour(item, from = 0) {
   stopTour();
   const token = {};
   tour = { frame: 0, token };
@@ -1862,13 +1862,28 @@ async function startPathTour(item) {
   // 景色が見えるよう、説明は最小化し、スマホ(縦・横)ではパネルも畳む
   setInfoMinimized(true);
   if (isCompactScreen()) $('panel').classList.add('collapsed');
-  let d = 0;
-  let heading = bearing(path.at(0), path.at(60));
+  let d = path.total * from;
+  let heading = bearing(path.at(d), path.at(d + 60));
   let cam = null; // 平滑化したカメラ位置 { pos, alt }
   let look = null; // 平滑化した注視点 { pos, alt }
   let lastTime = null;
-  let lastGround = elevationAt(coords[0], 0);
-  const ground = (p, fallback) => elevationAt(p, fallback);
+  let lastGround = analysis ? analysis.profile[0].h * Number(exagInput.value) : elevationAt(coords[0], 0);
+  // 細かい地形が読み込まれる前は、画面の地形が実際より何百 m も低いことがある。そのまま進むとカメラが地面に潜り、
+  // 地形も読み込まれなくなるので、標高データから求めた高さ (here) との差 (lag) だけ持ち上げる。
+  // 細かい地形が先に読み込まれた場所もあるので、持ち上げたほうが here に近い地点だけに使う
+  let lag = 0;
+  let here = 0;
+  const ground = (p, fallback) => {
+    const e = elevationAt(p, null);
+    if (e == null) return fallback;
+    return lag && Math.abs(e + lag - here) < Math.abs(e - here) ? e + lag : e;
+  };
+  const trueGround = (at) => {
+    const { profile } = analysis;
+    const i = Math.min(profile.length - 1, (at / path.total) * (profile.length - 1));
+    const [a, b] = [profile[Math.floor(i)], profile[Math.ceil(i)]];
+    return (a.h + (b.h - a.h) * (i % 1)) * Number(exagInput.value);
+  };
 
   const step = (time) => {
     if (!tour || tour.token !== token) return;
@@ -1888,6 +1903,11 @@ async function startPathTour(item) {
     const pos = path.at(d);
     const desired = bearing(path.at(d - 40), path.at(d + 60));
     heading += angleDiff(heading, desired) * (1 - Math.exp(-dt * 1.8));
+    if (analysis) {
+      here = trueGround(d);
+      const gap = here - elevationAt(pos, here);
+      lag = Math.abs(gap) > 25 ? gap : 0;
+    }
     const groundHere = ground(pos, lastGround);
     lastGround = groundHere;
     if (isLift) buildings3d.setRide(coords, pos, cameraMode === 'pov');

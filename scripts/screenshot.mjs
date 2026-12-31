@@ -22,7 +22,7 @@ async function shoot(s) {
   page.on('pageerror', (e) => console.log(`  [${s.name}] pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && console.log(`  [${s.name}] console: ${m.text()}`));
   console.log(`撮影: ${s.name}`);
-  await page.goto(`${base}/index.html?resort=${s.resort}`);
+  await page.goto(`${base}/index.html?resort=${s.resort}`, { timeout: 120000 });
   await page.waitForFunction(() => /スキー場 \d+ か所/.test(document.querySelector('#status')?.textContent || ''), null, { timeout: 180000 });
   if (s.buildings) await page.waitForFunction(() => buildings3d.count > 0, null, { timeout: 120000 });
   if (s.lifts) await page.waitForFunction(() => buildings3d.lifts.length > 0, null, { timeout: 120000 });
@@ -60,17 +60,21 @@ async function shoot(s) {
     }, s);
     await page.waitForTimeout(8000);
     await idle(page, 60000);
-    await page.evaluate(() => { speedInput.value = speedInput.max; });
-    await page.evaluate((s) => { if (s.camera) setCameraMode(s.camera); if (!s.cardOnly) document.querySelector('.go').click(); }, s);
+    if (s.camera) await page.evaluate((s) => setCameraMode(s.camera), s);
     if (s.at) {
-      // 描画が遅いと 1 コマで大きく進むので、近づいたら速度を落とす
-      await page.waitForFunction((at) => {
-        const done = parseFloat(document.getElementById('info-progress-bar')?.style.width) || 0;
-        if (done >= at - 6) speedInput.value = speedInput.min;
-        return done >= at;
-      }, s.at, { timeout: 240000 });
-    } else await page.waitForTimeout((s.wait || 20) * 1000);
-    await page.evaluate(() => tour?.kind === 'path' && !tour.paused && togglePause());
+      // 描画が遅くてなかなか進まないので、指定の地点から始めて、すぐに止める。
+      // カメラの真下は画面の外なので、先に真上から見て細かい地形を読み込んでおく
+      await page.evaluate((s) => {
+        const path = makePathSampler(selected.coords);
+        map.jumpTo({ center: path.at((path.total * s.at) / 100), zoom: 15, pitch: 0 });
+      }, s);
+      await idle(page, 60000);
+      await page.evaluate((s) => startPathTour(selected, s.at / 100).then(() => { tour.paused = true; }), s);
+    } else {
+      await page.evaluate((s) => { speedInput.value = speedInput.max; if (!s.cardOnly) document.querySelector('.go').click(); }, s);
+      await page.waitForTimeout((s.wait || 20) * 1000);
+      await page.evaluate(() => tour?.kind === 'path' && !tour.paused && togglePause());
+    }
     await page.waitForTimeout(15000);
     if (s.trees) await page.waitForFunction(() => trees3d.ready, null, { timeout: 120000 }).catch(() => console.log('  木の用意が終わっていません'));
     if (s.trees) console.log(`  木 ${await page.evaluate(() => trees3d.drawn)} 本`);
