@@ -86,6 +86,7 @@
 - **動いていないリフトは出さない**:撤去・廃止されたリフトや、シーズンを通して休止しているリフトは、一覧・地図・立体のどれにも出さない(雪不足や営業期間外で止まっているだけのリフトは出す)。`src/resorts.js` の `closedLifts` に OpenStreetMap の ID と理由を書く。架け替えで名前が変わったリフトは `renewedLifts`
   - OpenStreetMap にまだ無い新しいリフトは `newLifts`(例: 蔵王の横倉ペア)、名前が無い・公式と違うリフトやコースは `names` / `slopes`、公式と違うコースの境目や難易度は `splits` / `difficulties` で補う(公式のゲレンデマップや運行状況と照合した名前)
 - **空撮で一周** → スキー場の周りを旋回
+- **スマホのホーム画面から開く** → 「📱 ホーム画面に置く」の案内のとおりに追加すると、アイコンからブラウザの枠なしで開く(iPhone は Safari の共有ボタン →「ホーム画面に追加」)。前回見ていたエリアから始まる
 - **動きの軽さ** → 滑走中・乗車中・空撮中の 1 コマの長さを見て、画質を自動で上げ下げする(`src/speed.js`)。まず画面の細かさ、次に木の範囲、最後に雪面の質感と木の影を減らし、余裕が続けば戻す
   - スマホの画面は 1 点を 3 画素で描くものが多いが、2 画素までに抑える(写真と比べる画像を作るときだけ、いっぱいの細かさで描く)
   - 名前の札・縮尺・地図へのタッチは、使わない間も画面全体の奥行きを毎回読み戻して重いので、滑走中・乗車中は外す
@@ -108,7 +109,7 @@ GitHub Pages(Settings → Pages → Branch を選択)でそのまま公開する
 | 場所 | 中身 |
 |---|---|
 | `index.html` | アプリの入口 |
-| `src/` | プログラムと見た目(`app.js` 地図と操作、`buildings.js` 建物、`lifts3d.js` リフト、`carriers3d.js` いすとゴンドラ、`atmosphere.js` 季節・時間帯・天気、`snow3d.js` 雪面、`effects3d.js` 霧と光、`trees3d.js` 木、`speed.js` 画質の自動調整、`landmarks3d.js` 有名な山、`compare.js` 写真と比べる、`routes.js` 頂上から麓までの道のり探し、`resorts.js` エリアの設定、`parks.js` スノーパークの場所とアイテム、`park3d.js` スノーパークの立体、`osm-query.js` データの問い合わせ、`style.css`) |
+| `src/` | プログラムと見た目(`app.js` 地図と操作、`buildings.js` 建物、`lifts3d.js` リフト、`carriers3d.js` いすとゴンドラ、`atmosphere.js` 季節・時間帯・天気、`snow3d.js` 雪面、`effects3d.js` 霧と光、`trees3d.js` 木、`speed.js` 画質の自動調整、`landmarks3d.js` 有名な山、`compare.js` 写真と比べる、`routes.js` 頂上から麓までの道のり探し、`resorts.js` エリアの設定、`parks.js` スノーパークの場所とアイテム、`park3d.js` スノーパークの立体、`osm-query.js` データの問い合わせ、`style.css`、`app.webmanifest` と `icons/` ホーム画面用のアイコン) |
 | `data/` | コース・リフト・建物のデータ(自動更新)と、木のデータ(`<エリアID>-trees.js`、手動更新) |
 | `docs/` | この説明と、確認用の画面(`docs/screenshots/`) |
 | `scripts/`・`.github/` | データの自動更新と画面の撮影 |

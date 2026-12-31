@@ -4,6 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>3D空中飛行アプリ</title>
+  <!-- スマホのホーム画面に置くと、アイコンから全画面で開く -->
+  <link rel="manifest" href="src/app.webmanifest">
+  <link rel="icon" href="src/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="src/icons/icon-180.png">
+  <meta name="theme-color" content="#1565c0">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="3D空中飛行">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
   <link rel="stylesheet" href="src/style.css">
 </head>
@@ -176,6 +185,12 @@
 
       <section>
         <button id="open-compare" class="wide-btn">📷 写真と比べる(比較画像を作る)</button>
+      </section>
+
+      <!-- スマホのブラウザで開いているときだけ出す (app.js) -->
+      <section id="install" hidden>
+        <button id="install-button" class="wide-btn">📱 ホーム画面に置く(アプリのように開く)</button>
+        <p id="install-steps" class="hint" hidden></p>
       </section>
 
       <section id="tour-controls">

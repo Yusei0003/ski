@@ -1009,8 +1009,7 @@ map.on('moveend', () => {
 map.on('load', () => {
   map.setTerrain({ source: 'dem', exaggeration: Number(exagInput.value) });
   applyLook();
-  const initial = RESORTS.find((r) => r.id === new URLSearchParams(location.search).get('resort')) || RESORTS[0];
-  selectResort(initial);
+  selectResort(firstResort() || RESORTS[0]);
 });
 
 // ---------------------------------------------------------------------------
@@ -1123,6 +1122,17 @@ const speedInput = $('speed');
 const exagInput = $('exag');
 const stopBtn = $('stop');
 
+// 最初に開くエリア。URL に無ければ (ホーム画面から開いたときなど) 前回見ていたエリア。どちらも無ければ undefined
+const LAST_RESORT = 'ski:last-resort';
+function firstResort() {
+  let last = null;
+  try {
+    last = localStorage.getItem(LAST_RESORT);
+  } catch {}
+  const id = new URLSearchParams(location.search).get('resort') || last;
+  return RESORTS.find((r) => r.id === id);
+}
+
 let current = null; // { resort, features, runs, lifts, bounds }
 let loadToken = 0;
 
@@ -1182,7 +1192,7 @@ $('trees-toggle').addEventListener('change', (e) => {
 });
 
 // エリアの一覧は地方ごとにまとめ、北から並べる。長いので、エリアを選んだら畳む
-$('resort-picker').open = !new URLSearchParams(location.search).has('resort');
+$('resort-picker').open = !firstResort();
 const listed = RESORTS.filter((r) => !r.draft).sort((a, b) => b.center[1] - a.center[1]);
 for (const region of new Set(listed.map((r) => r.region))) {
   const group = document.createElement('div');
@@ -1242,6 +1252,9 @@ async function selectResort(resort) {
   document.querySelectorAll('.resort-btn').forEach((b) => b.classList.toggle('active', b.dataset.id === resort.id));
   $('resort-current').textContent = resort.name;
   history.replaceState(null, '', '?resort=' + resort.id);
+  try {
+    localStorage.setItem(LAST_RESORT, resort.id);
+  } catch {} // 保存できない設定でも動くようにする
   setHighlight(null);
   hideInfo();
 
@@ -2454,3 +2467,32 @@ $('orbit').addEventListener('click', async () => {
   };
   tour.frame = requestAnimationFrame(step);
 });
+
+// ---------------------------------------------------------------------------
+// ホーム画面に置く (スマホのブラウザで開いているときだけ案内する)
+// ---------------------------------------------------------------------------
+
+(() => {
+  const opened = navigator.standalone || window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/.test(navigator.userAgent);
+  if (opened || !(isIOS || isAndroid)) return;
+  let prompt = null; // Android の Chrome などが用意する、追加の確認画面
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    prompt = e;
+  });
+  window.addEventListener('appinstalled', () => ($('install').hidden = true));
+  $('install').hidden = false;
+  $('install-button').addEventListener('click', () => {
+    if (prompt) {
+      prompt.prompt();
+      prompt = null;
+      return;
+    }
+    $('install-steps').hidden = !$('install-steps').hidden;
+    $('install-steps').textContent = isIOS
+      ? 'Safari の共有ボタン(四角から上向きの矢印)→「ホーム画面に追加」→「追加」。LINE や Instagram の中で開いているときは、先に Safari で開いてください。'
+      : 'ブラウザのメニュー(︙)→「ホーム画面に追加」。LINE や Instagram の中で開いているときは、先に Chrome で開いてください。';
+  });
+})();

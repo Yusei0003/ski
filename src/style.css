@@ -12,6 +12,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 html, body {
   margin: 0;
@@ -19,9 +20,14 @@ html, body {
   font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
   color: var(--text);
   background: #cfe3f5;
+  overscroll-behavior: none; /* 引っぱって再読み込みを防ぐ */
 }
 
 #map { position: absolute; inset: 0; }
+
+/* ホーム画面から開くと画面の端まで使うので、時計・切り欠き・下の横棒をよける */
+.maplibregl-ctrl-top-right { top: env(safe-area-inset-top); right: env(safe-area-inset-right); }
+.maplibregl-ctrl-bottom-right { bottom: env(safe-area-inset-bottom); right: env(safe-area-inset-right); }
 
 #panel {
   position: absolute;
@@ -416,6 +422,8 @@ body.hide-area-labels .area-label { display: none; }
     max-height: 55%;
     border-radius: 10px 10px 0 0;
   }
+  #panel-body { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  #panel.collapsed header { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
   /* スマホ縦: 画面幅いっぱいの2段 (矢印8つ / 一時停止・戻す・終了) */
   #flight-hud {
     left: 8px;
@@ -423,7 +431,7 @@ body.hide-area-labels .area-label { display: none; }
     width: auto;
     transform: none;
     max-width: none;
-    bottom: 58px;
+    bottom: calc(58px + env(safe-area-inset-bottom));
     gap: 6px 4px;
     padding: 6px;
   }
@@ -436,7 +444,7 @@ body.hide-area-labels .area-label { display: none; }
   #hud-speed { min-width: 30px; font-size: 12px; }
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-scale { display: none; }
   #info {
-    top: 8px;
+    top: max(8px, env(safe-area-inset-top));
     left: 8px;
     right: 50px; /* 右上の地図のボタンをよける */
     width: auto;
