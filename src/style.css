@@ -232,15 +232,16 @@ body.free-look #map { cursor: grab; }
   border-radius: 12px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
   backdrop-filter: blur(4px);
+  width: max-content; /* left: 50% だと画面の半分の幅で折り返してしまうため */
   max-width: calc(100% - 24px);
   flex-wrap: wrap;
   justify-content: center;
 }
 body.free-look #flight-hud { display: flex; }
 /* 左のパネルと重ならないよう、地図の見えている部分の中央に置く */
-@media (min-width: 901px) {
+@media (min-width: 601px) {
   /* 右下の出典の表示にも重ならない高さにする */
-  #flight-hud { left: calc(50% + 162px); bottom: 58px; max-width: calc(100% - 360px); }
+  #flight-hud { left: calc(50% + 162px); bottom: 58px; max-width: min(640px, calc(100% - 360px)); }
 }
 .hud-group { display: flex; align-items: center; gap: 4px; }
 .hud-label { color: #dfe8f2; font-size: 11px; margin-right: 2px; }
@@ -258,6 +259,8 @@ body.free-look #flight-hud { display: flex; }
 }
 #flight-hud button.wide { font-size: 13px; white-space: nowrap; }
 #flight-hud button:active, #flight-hud button.active { background: #ffd54f; color: #1d2733; }
+#flight-hud button:disabled { opacity: 0.45; background: rgba(255, 255, 255, 0.92); }
+#hud-speed { min-width: 34px; text-align: center; color: #fff; font-size: 13px; font-weight: bold; font-variant-numeric: tabular-nums; }
 
 /* 写真と比べる */
 .wide-btn { width: 100%; font-weight: bold; }
@@ -396,6 +399,7 @@ body.hide-area-labels .area-label { display: none; }
   #flight-hud {
     left: 8px;
     right: 8px;
+    width: auto;
     transform: none;
     max-width: none;
     bottom: 58px;
@@ -405,6 +409,10 @@ body.hide-area-labels .area-label { display: none; }
   .hud-label { display: none; }
   .hud-group { gap: 4px; }
   #flight-hud button { min-width: 38px; height: 38px; padding: 0 4px; }
+  /* 速度を入れても2段に収まるよう、一時停止と戻すは記号だけにする */
+  .hud-text { display: none; }
+  #flight-hud #hud-slower, #flight-hud #hud-faster { min-width: 34px; }
+  #hud-speed { min-width: 30px; font-size: 12px; }
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-scale { display: none; }
   #info {
     top: 8px;
@@ -446,6 +454,7 @@ body.hide-area-labels .area-label { display: none; }
     left: 50%;
     transform: translateX(-50%);
     right: auto;
+    width: max-content;
     bottom: max(6px, env(safe-area-inset-bottom));
     max-width: calc(100% - 12px);
     flex-wrap: nowrap;
@@ -456,8 +465,15 @@ body.hide-area-labels .area-label { display: none; }
   #flight-hud button { min-width: 34px; height: 34px; font-size: 14px; padding: 0 6px; }
   #flight-hud button.wide { font-size: 12px; }
   .hud-group { gap: 3px; }
+  #hud-speed { min-width: 30px; font-size: 12px; }
   .hud-group + .hud-group { padding-left: 6px; border-left: 1px solid rgba(255, 255, 255, 0.25); }
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-scale { display: none; }
+}
+
+/* 横幅の狭いスマホの横向き: コントローラーのボタンを記号だけにする */
+@media (max-height: 500px) and (max-width: 760px) and (orientation: landscape) {
+  .hud-text, .hud-drone-text { display: none; }
+  #flight-hud { flex-wrap: wrap; }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {

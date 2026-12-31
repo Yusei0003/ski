@@ -977,9 +977,20 @@ function showFetchError(message, retry) {
 
 $('toggle-panel').addEventListener('click', () => $('panel').classList.toggle('collapsed'));
 
-speedInput.addEventListener('input', () => {
-  $('speed-label').textContent = '×' + speedInput.value;
-});
+// 速度はパネルのスライダーと、フライト中の画面下の －/＋ ボタンのどちらからでも変えられる
+function updateSpeedLabel() {
+  const value = Number(speedInput.value);
+  $('speed-label').textContent = $('hud-speed').textContent = '×' + value;
+  $('hud-slower').disabled = value <= Number(speedInput.min);
+  $('hud-faster').disabled = value >= Number(speedInput.max);
+}
+function changeSpeed(steps) {
+  if (steps > 0) speedInput.stepUp(steps);
+  else speedInput.stepDown(-steps);
+  updateSpeedLabel();
+}
+speedInput.addEventListener('input', updateSpeedLabel);
+updateSpeedLabel();
 exagInput.addEventListener('input', () => {
   $('exag-label').textContent = '×' + exagInput.value;
   map.setTerrain({ source: 'dem', exaggeration: Number(exagInput.value) });
@@ -1646,11 +1657,12 @@ let tour = null; // { frame, onStop }
 function stopTour() {
   if (!tour) return;
   cancelAnimationFrame(tour.frame);
-  if (tour.kind === 'path') {
+  const wasPath = tour.kind === 'path';
+  tour = null;
+  if (wasPath) {
     setFreeLook(false);
     setCameraMode('pov'); // 次の滑走・乗車はまた一人称から
   }
-  tour = null;
   stopBtn.disabled = true;
   $('orbit').classList.remove('active');
 }
@@ -1701,6 +1713,7 @@ async function startPathTour(item) {
   tour.isLift = isLift;
   tour.paused = false;
   updatePauseButton();
+  updateRideLines();
   setFreeLook(true);
   // 景色が見えるよう、説明は最小化し、スマホ(縦・横)ではパネルも畳む
   setInfoMinimized(true);
@@ -1859,6 +1872,30 @@ function setCameraMode(mode) {
   document.querySelectorAll('[data-camera]').forEach((b) => b.classList.toggle('active', b.dataset.camera === mode));
   $('hud-drone').classList.toggle('active', mode === 'chase');
   $('hud-drone').setAttribute('aria-pressed', String(mode === 'chase'));
+  updateRideLines();
+}
+
+// 一人称では足元の線がとても太く見えて雪面を隠すので、滑走・乗車中だけ線を細く薄くする
+const RIDE_LINES = {
+  highlight: { 'line-width': 1.6, 'line-opacity': 0.45, 'line-blur': 0.4 },
+  runs: { 'line-width': 1.2, 'line-opacity': 0.6 },
+  'runs-casing': { 'line-opacity': 0 },
+  lifts: { 'line-width': 1.2 },
+  'lifts-dash': { 'line-width': 0.7 },
+};
+let normalLines = null; // 細くする前の見た目
+function updateRideLines() {
+  const thin = tour?.kind === 'path' && cameraMode === 'pov';
+  if (thin === !!normalLines) return;
+  if (thin) normalLines = {};
+  for (const [layer, paint] of Object.entries(RIDE_LINES)) {
+    if (thin) normalLines[layer] = {};
+    for (const [name, value] of Object.entries(paint)) {
+      if (thin) normalLines[layer][name] = map.getPaintProperty(layer, name);
+      map.setPaintProperty(layer, name, thin ? value : normalLines[layer][name]);
+    }
+  }
+  if (!thin) normalLines = null;
 }
 
 function resetFreeLook() {
@@ -1876,7 +1913,10 @@ function togglePause() {
 
 function updatePauseButton() {
   const paused = !!tour?.paused;
-  $('hud-pause').textContent = paused ? '▶ 再開' : '⏸ 一時停止';
+  const label = paused ? '再開' : '一時停止';
+  $('hud-pause').firstChild.textContent = paused ? '▶' : '⏸';
+  $('hud-pause').lastChild.textContent = ' ' + label;
+  $('hud-pause').setAttribute('aria-label', label);
   $('hud-pause').classList.toggle('active', paused);
 }
 
@@ -1902,6 +1942,9 @@ window.addEventListener('keydown', (e) => {
     if (!e.repeat) togglePause();
   } else if (e.code === 'Escape') {
     stopTour();
+  } else if (/^[-+;=]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    changeSpeed(e.key === '-' ? -1 : 1); // + は配列によって Shift が要るので ; と = でも効く
   } else if (KEY_ACTIONS[e.code]) {
     e.preventDefault();
     heldKeys.add(e.code);
@@ -2053,6 +2096,8 @@ holdButton($('hud-far'), (dt) => adjustDistance(Math.exp(dt * 1.2)));
 holdButton($('hud-look-up'), (dt) => adjustTilt(dt * 0.6));
 holdButton($('hud-look-down'), (dt) => adjustTilt(-dt * 0.6));
 $('hud-drone').addEventListener('click', () => setCameraMode(cameraMode === 'chase' ? 'pov' : 'chase'));
+$('hud-slower').addEventListener('click', () => changeSpeed(-1));
+$('hud-faster').addEventListener('click', () => changeSpeed(1));
 $('hud-pause').addEventListener('click', togglePause);
 $('hud-reset').addEventListener('click', resetFreeLook);
 $('hud-stop').addEventListener('click', stopTour);

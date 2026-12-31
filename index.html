@@ -94,9 +94,15 @@
       <button id="hud-look-down" aria-label="足元を見る">⤵</button>
     </div>
     <div class="hud-group">
-      <button id="hud-drone" class="wide" aria-pressed="false">🚁 ドローン</button>
-      <button id="hud-pause" class="wide">⏸ 一時停止</button>
-      <button id="hud-reset" class="wide">↺ 戻す</button>
+      <span class="hud-label">速度</span>
+      <button id="hud-slower" aria-label="遅くする">－</button>
+      <span id="hud-speed" aria-live="polite">×1.5</span>
+      <button id="hud-faster" aria-label="速くする">＋</button>
+    </div>
+    <div class="hud-group">
+      <button id="hud-drone" class="wide" aria-pressed="false" aria-label="ドローン視点">🚁<span class="hud-drone-text"> ドローン</span></button>
+      <button id="hud-pause" class="wide" aria-label="一時停止">⏸<span class="hud-text"> 一時停止</span></button>
+      <button id="hud-reset" class="wide" aria-label="視点を戻す">↺<span class="hud-text"> 戻す</span></button>
       <button id="hud-stop" class="wide">■ 終了</button>
     </div>
   </div>
@@ -163,7 +169,7 @@
           <button data-camera="side">横から</button>
           <button data-camera="top">上空から</button>
         </div>
-        <p class="hint free-look-hint">フライト中: ドラッグで回り込み・上下ドラッグで高さ・Shift+上下ドラッグで視線・ホイール/ピンチで遠近。キーは ←→ 回り込み / ↑↓ 高さ / W・S 遠近 / R・F 視線 / Space 一時停止 <button id="reset-look">視点を戻す</button></p>
+        <p class="hint free-look-hint">フライト中: ドラッグで回り込み・上下ドラッグで高さ・Shift+上下ドラッグで視線・ホイール/ピンチで遠近。キーは ←→ 回り込み / ↑↓ 高さ / W・S 遠近 / R・F 視線 / ＋・－ 速度 / Space 一時停止 <button id="reset-look">視点を戻す</button></p>
         <label class="row">速度
           <input id="speed" type="range" min="0.5" max="4" step="0.5" value="1.5">
           <span id="speed-label">×1.5</span>
