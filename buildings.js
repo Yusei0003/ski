@@ -6,7 +6,7 @@
 //   地面 … 国土地理院の標高タイル (地形の表示と同じ dem_png z14) を直接読んで、建物ごとの地面の高さを求める
 //   屋根 … roof:shape があればそれ、無ければ小さい建物は切妻・寄棟、大きい建物は平屋根。冬は雪が積もった色
 // 施設 (リフト乗り場・レストラン・ホテルなど) は名前付きのラベルを出す。
-// リフトのワイヤーと支柱 (lifts3d.js) も、ここで同じ画面に描く。
+// リフトのワイヤーと支柱 (lifts3d.js) と、遠くの有名な山 (landmarks3d.js) も、ここで同じ画面に描く。
 // app.js の map / current / GSI_DEM_URL などを使う。
 // ---------------------------------------------------------------------------
 
@@ -28,6 +28,8 @@ const buildings3d = (() => {
   let state = null; // { resort, parsed, ground }
   let liftData = null; // 地面の高さまで調べたリフト (lifts3d.prepare の結果)
   let liftMesh = null; // lifts3d.build の結果
+  let peakData = null; // 有名な山の標高と写真 (landmarks3d.prepare の結果)
+  let peakMesh = null;
   let season = 'winter';
   let token = 0;
 
@@ -201,10 +203,10 @@ const buildings3d = (() => {
 
   const demTiles = new Map();
 
-  function demTile(x, y) {
-    const key = `${x}/${y}`;
+  function demTile(x, y, z = DEM_ZOOM) {
+    const key = `${z}/${x}/${y}`;
     if (!demTiles.has(key)) {
-      const url = GSI_DEM_URL.replace('{z}', DEM_ZOOM).replace('{x}', x).replace('{y}', y);
+      const url = GSI_DEM_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y);
       demTiles.set(
         key,
         fetch(url)
@@ -593,6 +595,7 @@ const buildings3d = (() => {
       mesh = null;
     }
     rebuildLifts();
+    rebuildPeaks();
     if (!state?.ground) {
       map.triggerRepaint();
       return;
@@ -617,6 +620,20 @@ const buildings3d = (() => {
     mesh = group;
     scene.add(mesh);
     map.triggerRepaint();
+  }
+
+  let peakKey = null; // 作ってある山の [データ, 季節]。起伏の強調は描くときに渡すので、作り直さない
+  function rebuildPeaks() {
+    if (peakMesh && peakKey[0] === peakData && peakKey[1] === season) return;
+    if (peakMesh) {
+      scene.remove(peakMesh);
+      landmarks3d.dispose(peakMesh);
+      peakMesh = null;
+    }
+    if (!peakData) return;
+    peakKey = [peakData, season];
+    peakMesh = landmarks3d.build(THREE, peakData, origin, season === 'winter');
+    scene.add(peakMesh);
   }
 
   function rebuildLifts() {
@@ -657,7 +674,7 @@ const buildings3d = (() => {
     },
     render(gl, args) {
       const zoom = map.getZoom();
-      if (!(mesh || liftMesh) || zoom < 11.5) return;
+      if (!(mesh || liftMesh || peakMesh) || zoom < 11.5) return;
       if (liftMesh) {
         liftMesh.group.visible = zoom > LIFT_MIN_ZOOM;
         const { clientWidth, clientHeight } = map.getContainer();
@@ -671,6 +688,7 @@ const buildings3d = (() => {
       const vp = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix);
       const model = new THREE.Matrix4().fromArray(map.transform.getMatrixForModel(origin, 0));
       camera.projectionMatrix = vp.multiply(model);
+      if (peakMesh) landmarks3d.update(THREE, peakMesh, camera.projectionMatrix, map.getTerrain()?.exaggeration ?? 1);
       renderer.resetState();
       renderer.render(scene, camera);
     },
@@ -751,6 +769,7 @@ const buildings3d = (() => {
     setPois([]);
     state = null;
     liftData = null;
+    peakData = null;
     rebuild();
     let data;
     let osm;
@@ -767,6 +786,12 @@ const buildings3d = (() => {
       if (my !== token) return;
       liftData = prepared;
       rebuildLifts();
+      map.triggerRepaint();
+    });
+    landmarks3d.prepare(resort, demTile).then((prepared) => {
+      if (my !== token || !prepared) return;
+      peakData = prepared;
+      rebuildPeaks();
       map.triggerRepaint();
     });
     if (!data?.elements?.length) return;
@@ -803,6 +828,9 @@ const buildings3d = (() => {
     // 立体にしたリフト (支柱の高さ height は撮影時の確認用)
     get lifts() {
       return liftMesh ? liftMesh.profiles : [];
+    },
+    get peaksReady() {
+      return !!peakMesh;
     },
     get count() {
       return state?.ground ? state.ground.filter(Boolean).length : 0;

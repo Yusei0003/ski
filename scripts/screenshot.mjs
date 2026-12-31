@@ -2,7 +2,7 @@
 //   node scripts/screenshot.mjs <URL> <出力フォルダ> <撮影内容 JSON>
 // 撮影内容: [{ "name": "appi-base", "resort": "appi", "center": [経度, 緯度], "zoom": 16, "pitch": 60, "bearing": 0,
 //              "season": "winter", "width": 1280, "height": 800 }]
-//   "lifts": true … リフトの立体表示を待つ / "ride": "ビスタ" … その名前のリフトに乗車中の画面 (camera: pov・chase など, wait: 乗ってからの秒数)
+//   "lifts" / "peaks": true … リフト / 有名な山の立体表示を待つ, "ride": "ビスタ" … その名前のリフトに乗車中の画面 (camera: pov・chase など, wait: 乗ってからの秒数)
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 
@@ -14,7 +14,7 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 const idle = (page, ms) =>
   page.evaluate((ms) => new Promise((r) => { const t = setTimeout(r, ms); map.once('idle', () => { clearTimeout(t); r(); }); map.triggerRepaint(); }), ms);
 
-for (const s of shots) {
+async function shoot(s) {
   const page = await (await browser.newContext({ viewport: { width: s.width || 1280, height: s.height || 800 } })).newPage();
   page.on('pageerror', (e) => console.log(`  [${s.name}] pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && console.log(`  [${s.name}] console: ${m.text()}`));
@@ -23,6 +23,7 @@ for (const s of shots) {
   await page.waitForFunction(() => /スキー場 \d+ か所/.test(document.querySelector('#status')?.textContent || ''), null, { timeout: 180000 });
   if (s.buildings) await page.waitForFunction(() => buildings3d.count > 0, null, { timeout: 120000 });
   if (s.lifts) await page.waitForFunction(() => buildings3d.lifts.length > 0, null, { timeout: 120000 });
+  if (s.peaks) await page.waitForFunction(() => buildings3d.peaksReady, null, { timeout: 120000 });
   if (s.season) await page.$eval(`[data-season=${s.season}]`, (b) => b.click());
   if (s.hidePanel) await page.evaluate(() => document.getElementById('panel').classList.add('collapsed'));
   await page.evaluate((s) => map.jumpTo({ center: s.center, zoom: s.zoom, pitch: s.pitch ?? 60, bearing: s.bearing ?? 0 }), s);
@@ -44,12 +45,27 @@ for (const s of shots) {
     await page.evaluate((s) => [...document.querySelectorAll('#lifts li')].find((l) => l.textContent.includes(s.ride)).click(), s);
     await page.waitForTimeout(8000);
     await idle(page, 60000);
+    await page.evaluate(() => { speedInput.value = speedInput.max; });
     await page.evaluate((s) => { setCameraMode(s.camera || 'pov'); document.querySelector('.go').click(); }, s);
     await page.waitForTimeout((s.wait || 20) * 1000);
     await page.evaluate(() => tour?.kind === 'path' && !tour.paused && togglePause());
     await page.waitForTimeout(15000);
   }
-  await page.screenshot({ path: `${outDir}/${s.name}.png` });
+  await page.screenshot({ path: `${outDir}/${s.name}.png`, timeout: 120000 });
   await page.close();
 }
+
+// 2枚ずつ並行して撮る。1枚失敗しても残りは続け、最後に失敗を知らせる
+const queue = [...shots];
+let failures = 0;
+const worker = async () => {
+  for (let s = queue.shift(); s; s = queue.shift()) {
+    await shoot(s).catch((e) => {
+      failures++;
+      console.log(`  [${s.name}] 失敗: ${e.message}`);
+    });
+  }
+};
+await Promise.all([worker(), worker()]);
 await browser.close();
+if (failures) process.exitCode = 1;
