@@ -221,17 +221,17 @@ function withCleanNames(el) {
   return { ...el, tags: Object.fromEntries(Object.entries(el.tags).map(clean)) };
 }
 
-// 公式と違う名前や、名前の無い線に、公式の名前を付ける (resorts.js の names / slopes)
-function withOfficialNames({ names = {}, slopes = {} }, elements) {
+// 公式と違う名前や、名前の無い線に、公式の名前を付ける (resorts.js の names / slopes)。難易度の違い (difficulties) もここで直す
+function withOfficialNames({ names = {}, slopes = {}, difficulties = {} }, elements) {
   const table = new Map();
   for (const [name, sources] of Object.entries(names)) for (const s of sources) table.set(s, { name });
   for (const [name, ids] of Object.entries(slopes)) for (const s of ids) table.set(s, { name, slope: 'yes' });
   return elements.map((el) => {
-    const tags = el.tags || {};
+    const tags = { ...el.tags, ...(difficulties[el.id] && { 'piste:difficulty': difficulties[el.id] }) };
     if (!tags.aerialway && !tags['piste:type']) return el;
     const old = osmName(tags);
     const fix = table.get(el.id) || table.get(old);
-    if (!fix) return el;
+    if (!fix) return { ...el, tags };
     // 元の名前が英語なら、英語名として残す
     const en = tags['name:en'] || (/^[A-Z][\x20-\x7e]+$/.test(old) ? old : '');
     return { ...el, tags: { ...tags, name: fix.name, 'name:ja': fix.name, 'name:en': en, 'app:slope': fix.slope || '' } };
@@ -279,7 +279,7 @@ function withCorrections(id, osm) {
     const merged = Object.entries({ ...tags, ...renewed }).filter(([, value]) => value !== null);
     elements.push({ ...el, tags: Object.fromEntries(merged) });
   }
-  return { ...osm, elements: withCourseFixes(id, elements) };
+  return { ...osm, elements: withCourseFixes(id, withSplits(resort, elements)) };
 }
 
 const courseFixesOf = (id) => window.RESORTS.find((r) => r.id === id)?.courseFixes || {};
@@ -291,6 +291,21 @@ function junctionOf(a, b) {
     if (j >= 0) return [i, j];
   }
   return null;
+}
+
+// OSM で 1 本になっているコースを、公式のコースの境目で分ける (resorts.js の splits)。at に一番近い点から先を、別の名前にする
+function withSplits({ splits = {} }, elements) {
+  return elements.flatMap((el) => {
+    const split = splits[el.id];
+    if (!split) return [el];
+    const gaps = el.geometry.map((p) => distance([p.lon, p.lat], split.at));
+    const i = gaps.indexOf(Math.min(...gaps));
+    if (i === 0 || i === gaps.length - 1) return [el];
+    return [
+      { ...el, geometry: el.geometry.slice(0, i + 1) },
+      { ...el, id: -el.id, tags: { ...el.tags, name: split.name, 'name:ja': split.name, 'name:en': split.name }, geometry: el.geometry.slice(i) },
+    ];
+  });
 }
 
 // resorts.js の courseFixes の turn どおりに、コースの線をつなぎ替える
