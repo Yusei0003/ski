@@ -756,13 +756,14 @@ function applyLook(changes = {}) {
   if (typeof buildings3d !== 'undefined') buildings3d.setLook(look);
 }
 
+const MAX_PITCH = 85;
 const map = new maplibregl.Map({
   attributionControl: false, // 下で追加 (スマホでは小さく畳んだ表示にする)
   container: 'map',
   center: [138.5, 38.5],
   zoom: 5,
   pitch: 0,
-  maxPitch: 85,
+  maxPitch: MAX_PITCH,
   hash: false,
   localIdeographFontFamily: '"Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif',
   style: {
@@ -1479,6 +1480,7 @@ for (const layer of ['runs-hit', 'lifts-hit']) {
   });
   map.on('click', layer, (e) => {
     if (!current || (typeof compare !== 'undefined' && compare.picking)) return;
+    if (tour?.kind === 'path') return; // 見回すために触っただけで、滑走・乗車が終わらないようにする
     const f = e.features[0];
     const list = layer === 'runs-hit' ? current.runs : current.lifts;
     const name = f.properties.kind === 'lift' ? f.properties.name || LIFT_TYPES[f.properties.liftType] || 'リフト' : f.properties.name || '名称なしコース';
@@ -1980,9 +1982,10 @@ const CAMERA_MODES = {
 let cameraMode = 'pov'; // 滑走・乗車は一人称で始まる。ほかの視点はボタンで切り替える
 // ドラッグ・ホイール・ボタン・キーで加える視点のずれ
 //   yaw … 滑走者の周りを回り込む角度 / heightScale … 高さの倍率 / distScale … 距離の倍率
-//   tilt … 視線 (+ で遠くの山や空のほう、- で足元のほう)
+//   tilt … 視線 (+ で遠くの山や空のほう、- で足元のほう)。一人称では 1 で 60° 首を振る
 const freeLook = { yaw: 0, heightScale: 1, distScale: 1, tilt: 0 };
-const FREE_LOOK_LIMITS = { height: [0.3, 10], dist: [0.3, 8], tilt: [-0.6, 1] };
+const FREE_LOOK_LIMITS = { height: [0.3, 10], dist: [0.3, 8], tilt: [-0.6, 1], povTilt: [-1.2, 1] };
+const POV_TILT = 60; // 度
 const clamp = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
 
 function adjustYaw(deg) {
@@ -1995,7 +1998,22 @@ function adjustDistance(factor) {
   freeLook.distScale = clamp(freeLook.distScale * factor, FREE_LOOK_LIMITS.dist);
 }
 function adjustTilt(delta) {
-  freeLook.tilt = clamp(freeLook.tilt + delta, FREE_LOOK_LIMITS.tilt);
+  freeLook.tilt = clamp(freeLook.tilt + delta, cameraMode === 'pov' ? FREE_LOOK_LIMITS.povTilt : FREE_LOOK_LIMITS.tilt);
+}
+// 上下のドラッグと ↑↓ キー: 一人称では首を上下に振り、ほかの視点ではカメラの高さを変える
+function adjustVertical(up) {
+  if (cameraMode === 'pov') adjustTilt(up);
+  else adjustHeight(Math.exp(up * 2));
+}
+
+// 一人称の視線を、カメラの位置はそのままで上下に振る
+function tiltView(view) {
+  if (freeLook.tilt === 0) return view;
+  const { camPos, camAlt, lookPos, lookAlt } = view;
+  const flat = distance(camPos, lookPos);
+  const dist = Math.hypot(flat, lookAlt - camAlt);
+  const angle = toRad(clamp(toDeg(Math.atan2(lookAlt - camAlt, flat)) + freeLook.tilt * POV_TILT, [-85, 75]));
+  return { camPos, camAlt, lookPos: destination(camPos, bearing(camPos, lookPos), dist * Math.cos(angle)), lookAlt: camAlt + dist * Math.sin(angle) };
 }
 
 const SEAT_DROP = 2.6; // ワイヤーから乗っている人の目までの高さ (m)
@@ -2007,32 +2025,27 @@ function cameraFor(mode, { pos, heading, groundHere, isLift, eyeHeight, cable, a
   const rope = mode === 'pov' && cable?.(pos);
   if (rope) {
     // リフトの一人称: 右側のワイヤーの下に座り、ワイヤーに沿って進む
-    const lookDist = Math.max(20, 120 * freeLook.distScale * (tilt < 0 ? 1 + tilt : 1));
-    const straight = freeLook.yaw === 0 && tilt >= 0;
+    const lookDist = Math.max(20, 120 * freeLook.distScale);
+    const straight = freeLook.yaw === 0;
     const lookCenter = straight ? ahead(lookDist) : destination(pos, heading + freeLook.yaw, lookDist);
     const seatAlt = rope.alt - SEAT_DROP;
     const lookAlt = straight ? cable(lookCenter).alt - SEAT_DROP - 2 : ground(lookCenter, groundHere) + 6;
-    return {
+    return tiltView({
       camPos: destination(pos, heading + 90, rope.half),
       camAlt: seatAlt + (freeLook.heightScale - 1) * 12 * exag,
       lookPos: straight ? destination(lookCenter, heading + 90, rope.half) : lookCenter,
-      lookAlt: lookAlt + Math.max(0, tilt) * lookDist * 0.8,
-    };
+      lookAlt,
+    });
   }
   if (mode === 'pov') {
     // 自分の目線: 進行方向の先を見る (リフトはワイヤーの高さ)。距離の倍率は見る先の遠さに使う
     const eye = (isLift ? 12 : eyeHeight) * freeLook.heightScale;
     const lookDir = heading + freeLook.yaw;
-    const lookDist = Math.max(20, 120 * freeLook.distScale * (tilt < 0 ? 1 + tilt : 1));
-    const lookPos = freeLook.yaw === 0 && freeLook.distScale === 1 && tilt >= 0 ? ahead(lookDist) : destination(pos, lookDir, lookDist);
+    const lookDist = Math.max(20, 120 * freeLook.distScale);
+    const lookPos = freeLook.yaw === 0 && freeLook.distScale === 1 ? ahead(lookDist) : destination(pos, lookDir, lookDist);
     const lookGround = ground(lookPos, groundHere);
     const baseLookAlt = isLift ? Math.max(lookGround, groundHere) + eye * exag * 0.6 : lookGround + 1.5 * exag;
-    return {
-      camPos: pos,
-      camAlt: groundHere + eye * exag,
-      lookPos,
-      lookAlt: baseLookAlt + Math.max(0, tilt) * lookDist * 0.8,
-    };
+    return tiltView({ camPos: pos, camAlt: groundHere + eye * exag, lookPos, lookAlt: baseLookAlt });
   }
   const dist = m.dist * freeLook.distScale;
   const camPos = destination(pos, heading + 180 + m.yaw + freeLook.yaw, dist);
@@ -2105,13 +2118,13 @@ function updatePauseButton() {
   $('hud-pause').classList.toggle('active', paused);
 }
 
-// キーボード (押している間ずっと効く): ←→ 回り込み / ↑↓ 高さ / W S 近く・遠く / R F 視線 / Space 一時停止
+// キーボード (押している間ずっと効く): ←→ 回り込み / ↑↓ 一人称は視線、ほかは高さ / W S 近く・遠く / R F 視線 / Space 一時停止
 const heldKeys = new Set();
 const KEY_ACTIONS = {
   ArrowLeft: (dt) => adjustYaw(-60 * dt),
   ArrowRight: (dt) => adjustYaw(60 * dt),
-  ArrowUp: (dt) => adjustHeight(Math.exp(dt * 1.2)),
-  ArrowDown: (dt) => adjustHeight(Math.exp(-dt * 1.2)),
+  ArrowUp: (dt) => adjustVertical(dt * 0.6),
+  ArrowDown: (dt) => adjustVertical(-dt * 0.6),
   KeyW: (dt) => adjustDistance(Math.exp(-dt * 1.2)),
   KeyS: (dt) => adjustDistance(Math.exp(dt * 1.2)),
   KeyR: (dt) => adjustTilt(dt * 0.6),
@@ -2147,13 +2160,15 @@ function setFreeLook(on) {
   for (const h of INTERACTIONS) map[h][on ? 'disable' : 'enable']();
   // 視線を上げると注視点が空中になる。中心を地面に合わせ直す機能があるとカメラの高さがずれるので切る
   map.setCenterClampedToGround(!on);
+  // 水平より上も向けるようにする。85° で止めると、登るリフトではカメラのほうが空中へ持ち上がってしまう
+  map.setMaxPitch(on ? 175 : MAX_PITCH);
   setAreaLabelsVisible(!on);
   document.body.classList.toggle('free-look', on);
 }
 
 {
   const container = map.getCanvasContainer();
-  // 1本指/マウス: 左右で回り込み・上下で高さ、2本指: ピンチで距離
+  // 1本指/マウス: 左右で回り込み・上下で視線 (一人称) か高さ、2本指: ピンチで距離
   const pointers = new Map();
   let pinchDist = null;
   const spread = () => {
@@ -2180,9 +2195,9 @@ function setFreeLook(on) {
       return;
     }
     adjustYaw(-dx * 0.35);
-    // Shift を押しながら上下ドラッグで視線、それ以外は高さ
-    if (e.shiftKey) adjustTilt(-dy * 0.004);
-    else adjustHeight(Math.exp(dy * 0.006));
+    // 景色をつかんで動かす向き (下へなぞると上を向く)。一人称のほかでは、Shift を押しながらで視線
+    if (e.shiftKey) adjustTilt(dy * 0.004);
+    else adjustVertical(dy * 0.0033);
   });
   const end = (e) => {
     pointers.delete(e.pointerId);
@@ -2263,12 +2278,12 @@ holdButton($('rot-right'), (dt) => {
   else map.jumpTo({ bearing: map.getBearing() + ROTATE_SPEED * dt });
 });
 holdButton($('tilt-up'), (dt) => {
-  if (tour?.kind === 'path') adjustHeight(Math.exp(dt * 1.2));
+  if (tour?.kind === 'path') adjustVertical(dt * 0.6);
   else map.jumpTo({ pitch: Math.max(0, map.getPitch() - TILT_SPEED * dt) });
 });
 holdButton($('tilt-down'), (dt) => {
-  if (tour?.kind === 'path') adjustHeight(Math.exp(-dt * 1.2));
-  else map.jumpTo({ pitch: Math.min(85, map.getPitch() + TILT_SPEED * dt) });
+  if (tour?.kind === 'path') adjustVertical(-dt * 0.6);
+  else map.jumpTo({ pitch: Math.min(MAX_PITCH, map.getPitch() + TILT_SPEED * dt) });
 });
 
 // フライト中に画面下に出るコントローラー
