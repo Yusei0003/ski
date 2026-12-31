@@ -35,6 +35,9 @@
 - **建物の立体表示**(白馬バレー・ニセコ・安比高原):OpenStreetMap の建物の形から、屋根(切妻・寄棟・平屋根)と窓のある建物を立体で表示。冬は屋根に雪が積もる。近づくとリフト乗り場・レストラン・ホテル・温泉などの名前を表示(画面内の近いものだけ、最大40件)
   - 高さは OSM の `height` / `building:levels` → `src/resorts.js` の `buildingOverrides`(主なホテルの補正)→ 建物の種類と面積からの推定、の順で決める
   - 地面の高さは国土地理院の標高タイルから建物ごとに求め、斜面の建物は下側の壁が地面まで伸びる
+- **木の立体表示**:滑走中やリフトの乗車中に、カメラの近くの森を1本ずつの木で表示(約1.1km先まで。遠いほどまばら)。冬は広葉樹が葉を落とし、針葉樹は雪をかぶる。パネルの「木を立体で表示」で消せる
+  - 立つ場所と高さは、衛星画像から作られた樹高のデータ(約7m のマス)、針葉樹か広葉樹かは、広葉樹が葉を出す前の4月の衛星画像の緑から決める。1本ずつの位置や枝ぶりは実際のものではない
+  - コース・リフト・建物の上には立てない。画面の動きが重いときは、表示する範囲を自動で狭める
 - **有名な山をくっきり表示**:羊蹄山・岩手山・八幡平・北アルプス(白馬岳・唐松岳・五竜岳・鹿島槍ヶ岳)は、遠くからでも霞まないよう、国土地理院の標高と航空写真から細かい立体を作って重ねる。山裾は周りの地形になじませる(`src/resorts.js` の `landmarks` の `mesh`)。スキー場のあるニセコアンヌプリは、コースの線が隠れないよう、線の下に雪と陰影だけを敷く(`drape`)
 - **リフトの立体表示**:ワイヤー(上り・下り)と支柱、乗り場の折り返しを立体で表示。「乗ってみる」の「一人称」はワイヤーの下に座った視点で進む
   - 支柱の位置は OpenStreetMap のリフトの線の折れ点。点が少ないリフトは標準的な間隔で補う
@@ -60,8 +63,8 @@ GitHub Pages(Settings → Pages → Branch を選択)でそのまま公開する
 | 場所 | 中身 |
 |---|---|
 | `index.html` | アプリの入口 |
-| `src/` | プログラムと見た目(`app.js` 地図と操作、`buildings.js` 建物、`lifts3d.js` リフト、`landmarks3d.js` 有名な山、`compare.js` 写真と比べる、`routes.js` 頂上から麓までの道のり探し、`resorts.js` エリアの設定、`osm-query.js` データの問い合わせ、`style.css`) |
-| `data/` | コース・リフト・建物のデータ(自動更新) |
+| `src/` | プログラムと見た目(`app.js` 地図と操作、`buildings.js` 建物、`lifts3d.js` リフト、`trees3d.js` 木、`landmarks3d.js` 有名な山、`compare.js` 写真と比べる、`routes.js` 頂上から麓までの道のり探し、`resorts.js` エリアの設定、`osm-query.js` データの問い合わせ、`style.css`) |
+| `data/` | コース・リフト・建物のデータ(自動更新)と、木のデータ(`<エリアID>-trees.js`、手動更新) |
 | `docs/` | この説明と、確認用の画面(`docs/screenshots/`) |
 | `scripts/`・`.github/` | データの自動更新と画面の撮影 |
 
@@ -77,8 +80,10 @@ GitHub Pages(Settings → Pages → Branch を選択)でそのまま公開する
 | 3D地図エンジン | [MapLibre GL JS](https://maplibre.org/) 5.24.0 |
 | 標高(地形) | [国土地理院 標高タイル (dem_png)](https://maps.gsi.go.jp/development/ichiran.html)。ブラウザ内でMapLibre用の形式に変換 |
 | 航空写真 | [国土地理院 シームレス空中写真](https://maps.gsi.go.jp/development/ichiran.html) |
-| 建物・リフトの立体表示 | [three.js](https://threejs.org/) 0.169.0 |
+| 建物・リフト・木の立体表示 | [three.js](https://threejs.org/) 0.169.0 |
 | コース・リフト・建物 | © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)(Overpass API で取得、ブラウザに7日間キャッシュ) |
+| 木の場所と高さ | [Global Canopy Height Maps](https://registry.opendata.aws/dataforgood-fb-forests/)(Meta / World Resources Institute, CC BY 4.0)を約7m のマスに加工 |
+| 針葉樹と広葉樹の見分け | Contains modified Copernicus Sentinel data 2019, 2024(Sentinel-2) |
 
 ## コースデータの自動更新(GitHub Actions)
 
@@ -111,3 +116,14 @@ GitHub Pages(Settings → Pages → Branch を選択)でそのまま公開する
 - 航空写真は雪の無い時期のものです(冬景色は加工による表現で、実際の積雪状況ではありません)
 - 標高・斜度は約10mメッシュの標高データからの推定値で、実際の最大斜度より小さめに出ることがあります
 - 地形は約10mメッシュのため、木は立体になりません。建物とリフトの支柱の高さは多くが推定です
+
+## 木のデータの作り直し
+
+木はすぐには変わらないので、自動では更新しません。エリアを追加したときやコースが大きく変わったときに、手元で実行します(Python が必要)。
+
+```
+pip install rasterio numpy pillow
+python3 scripts/build-tree-data.py hakuba niseko appi
+```
+
+新しいエリアは、先に `scripts/build-tree-data.py` の `SCENES` へ、雲の少ない4月の Sentinel-2 の画像を追加します。データの無いエリアは、木が出ないだけでほかは動きます。

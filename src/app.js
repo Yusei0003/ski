@@ -10,6 +10,8 @@ const GSI_ATTRIBUTION =
   '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">国土地理院</a>';
 const OSM_ATTRIBUTION =
   '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap contributors</a>';
+const TREE_ATTRIBUTION =
+  '木: <a href="https://registry.opendata.aws/dataforgood-fb-forests/" target="_blank">Meta / WRI</a> (CC BY 4.0), Copernicus Sentinel';
 
 const OVERPASS_ENDPOINTS = window.OVERPASS_ENDPOINTS; // osm-query.js
 const CACHE_PREFIX = 'ski3d:osm:v2:';
@@ -693,7 +695,7 @@ const map = new maplibregl.Map({
       ski: {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
-        attribution: OSM_ATTRIBUTION,
+        attribution: `${OSM_ATTRIBUTION} | ${TREE_ATTRIBUTION}`,
       },
       highlight: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     },
@@ -1001,6 +1003,10 @@ document.querySelectorAll('[data-season]').forEach((b) =>
   b.addEventListener('click', () => applySeason(b.dataset.season)),
 );
 $('snow-toggle').addEventListener('change', (e) => snowfall.setEnabled(e.target.checked));
+$('trees-toggle').addEventListener('change', (e) => {
+  trees3d.enabled = e.target.checked;
+  map.triggerRepaint();
+});
 
 for (const resort of RESORTS) {
   const btn = document.createElement('button');

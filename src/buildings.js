@@ -6,7 +6,7 @@
 //   地面 … 国土地理院の標高タイル (地形の表示と同じ dem_png z14) を直接読んで、建物ごとの地面の高さを求める
 //   屋根 … roof:shape があればそれ、無ければ小さい建物は切妻・寄棟、大きい建物は平屋根。冬は雪が積もった色
 // 施設 (リフト乗り場・レストラン・ホテルなど) は名前付きのラベルを出す。
-// リフトのワイヤーと支柱 (lifts3d.js) と、遠くの有名な山 (landmarks3d.js) も、ここで同じ画面に描く。
+// リフトのワイヤーと支柱 (lifts3d.js)・木 (trees3d.js)・遠くの有名な山 (landmarks3d.js) も、ここで同じ画面に描く。
 // app.js の map / current / GSI_DEM_URL などを使う。
 // ---------------------------------------------------------------------------
 
@@ -30,6 +30,7 @@ const buildings3d = (() => {
   let liftMesh = null; // lifts3d.build の結果
   let peakData = null; // 有名な山の標高と写真 (landmarks3d.prepare の結果)
   let peakMeshes = [];
+  let forest = null; // trees3d.create の結果
   let season = 'winter';
   let token = 0;
 
@@ -240,8 +241,10 @@ const buildings3d = (() => {
   }
 
   // 点の標高 (m) を一度にまとめて求める。読めなかった点は null
-  async function elevations(points) {
-    const coords = points.map(tileCoord);
+  const elevations = (points) => elevationsAt(points.map(tileCoord));
+
+  // coords は z14 のタイル座標 [x, y] (整数部がタイルの番号)
+  async function elevationsAt(coords) {
     const keys = new Set(coords.map(([x, y]) => `${Math.floor(x)}/${Math.floor(y)}`));
     const tiles = new Map();
     await Promise.all(
@@ -655,6 +658,16 @@ const buildings3d = (() => {
     for (const id of ['lifts', 'lifts-dash']) map.setPaintProperty(id, 'line-opacity', opacity);
   }
 
+  function setForest(next) {
+    if (forest) {
+      scene.remove(forest.group);
+      forest.dispose();
+    }
+    forest = next;
+    if (forest) scene.add(forest.group);
+    map.triggerRepaint();
+  }
+
   // ------------------------------------------------------------------ 地図への重ね方
 
   const layer = {
@@ -674,7 +687,7 @@ const buildings3d = (() => {
     },
     render(gl, args) {
       const zoom = map.getZoom();
-      if (!(mesh || liftMesh || peakMeshes.length) || zoom < 11.5) return;
+      if (!(mesh || liftMesh || forest || peakMeshes.length) || zoom < 11.5) return;
       if (liftMesh) {
         liftMesh.group.visible = zoom > LIFT_MIN_ZOOM;
         const { clientWidth, clientHeight } = map.getContainer();
@@ -688,7 +701,15 @@ const buildings3d = (() => {
       const vp = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix);
       const model = new THREE.Matrix4().fromArray(map.transform.getMatrixForModel(origin, 0));
       camera.projectionMatrix = vp.multiply(model);
-      for (const m of peakMeshes) landmarks3d.update(THREE, m, camera.projectionMatrix, map.getTerrain()?.exaggeration ?? 1);
+      const exag = map.getTerrain()?.exaggeration ?? 1;
+      for (const m of peakMeshes) landmarks3d.update(THREE, m, camera.projectionMatrix, exag);
+      if (forest) {
+        forest.group.visible = trees3d.enabled;
+        if (trees3d.enabled) {
+          trees3d.watchSpeed();
+          forest.update({ matrix: camera.projectionMatrix, exag, reach: trees3d.reach, winter: season === 'winter' });
+        }
+      }
       renderer.resetState();
       renderer.render(scene, camera);
     },
@@ -770,6 +791,7 @@ const buildings3d = (() => {
     state = null;
     liftData = null;
     peakData = null;
+    if (scene) setForest(null);
     rebuild();
     let data;
     let osm;
@@ -794,7 +816,15 @@ const buildings3d = (() => {
       rebuildPeaks();
       map.triggerRepaint();
     });
-    if (!data?.elements?.length) return;
+    const showForest = async (buildings) => {
+      const prepared = await trees3d.prepare(resort.id, osm?.elements || [], buildings);
+      if (prepared && my === token) setForest(trees3d.create(THREE, prepared, origin, elevationsAt));
+    };
+    const forestFailed = (e) => console.warn('木を表示できませんでした', e);
+    if (!data?.elements?.length) {
+      showForest([]).catch(forestFailed);
+      return;
+    }
     const lifts = (osm?.elements || [])
       .filter((el) => el.tags?.aerialway && (el.tags['name:ja'] || el.tags.name) && el.geometry?.length > 1)
       .map((el) => ({
@@ -804,6 +834,7 @@ const buildings3d = (() => {
     const parsed = parse(data.elements, resort, lifts);
     state = { resort, parsed, ground: null };
     setPois(parsed.pois);
+    showForest(parsed.buildings).catch(forestFailed);
     const ground = await groundOf(parsed.buildings);
     if (my !== token) return;
     state.ground = ground;

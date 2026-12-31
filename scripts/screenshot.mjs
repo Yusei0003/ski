@@ -3,7 +3,7 @@
 // 撮影内容: [{ "name": "appi-base", "resort": "appi", "center": [経度, 緯度], "zoom": 16, "pitch": 60, "bearing": 0,
 //              "season": "winter", "width": 1280, "height": 800 }]
 //   "eye" / "look": [経度, 緯度, 高さ] … center などの代わりに、カメラの位置と見る点を指定 (高さは起伏の強調込みの標高 m)
-//   "lifts" / "peaks": true … リフト / 有名な山の立体表示を待つ, "ride": "ビスタ" / "run": "ハヤブサ" … その名前のリフトに乗車中 / コースを滑走中 / "route": "やさしめ" (+ "area": "八方") … 頂上から麓までを滑走中の画面 (camera: pov・chase など。無ければアプリの既定, wait: 乗ってからの秒数)
+//   "lifts" / "peaks" / "trees": true … リフト / 有名な山 / (滑走中・乗車中の) 木の立体表示を待つ, "ride": "ビスタ" / "run": "ハヤブサ" … その名前のリフトに乗車中 / コースを滑走中 / "route": "やさしめ" (+ "area": "八方") … 頂上から麓までを滑走中の画面 (camera: pov・chase など。無ければアプリの既定, wait: 乗ってからの秒数)
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 
@@ -25,6 +25,7 @@ async function shoot(s) {
   if (s.buildings) await page.waitForFunction(() => buildings3d.count > 0, null, { timeout: 120000 });
   if (s.lifts) await page.waitForFunction(() => buildings3d.lifts.length > 0, null, { timeout: 120000 });
   if (s.peaks) await page.waitForFunction(() => buildings3d.peaksReady, null, { timeout: 120000 });
+  await page.evaluate(() => { trees3d.autoReach = false; }); // ソフトウェア描画は遅いので、木の範囲を自動で狭めさせない
   if (s.season) await page.$eval(`[data-season=${s.season}]`, (b) => b.click());
   if (s.hidePanel) await page.evaluate(() => document.getElementById('panel').classList.add('collapsed'));
   await page.evaluate((s) => {
@@ -60,6 +61,8 @@ async function shoot(s) {
     await page.waitForTimeout((s.wait || 20) * 1000);
     await page.evaluate(() => tour?.kind === 'path' && !tour.paused && togglePause());
     await page.waitForTimeout(15000);
+    if (s.trees) await page.waitForFunction(() => trees3d.ready, null, { timeout: 120000 }).catch(() => console.log('  木の用意が終わっていません'));
+    if (s.trees) console.log(`  木 ${await page.evaluate(() => trees3d.drawn)} 本`);
   }
   await page.screenshot({ path: `${outDir}/${s.name}.png`, timeout: 120000 });
   await page.close();
