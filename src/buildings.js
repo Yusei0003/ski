@@ -757,8 +757,8 @@ const buildings3d = (() => {
       if (carriers) {
         carriers.group.visible = zoom > LIFT_MIN_ZOOM;
         const moving = carriers.group.visible && carriers.update(eye, dt, ride) > 0;
-        // いすが見えている間は、地図を動かしていなくても描き続ける
-        if (moving && !tour) animate();
+        // いすが見えている間は、地図を動かしていなくても描き続ける (端末で動きを減らす設定にしていれば止めておく)
+        if (moving && !tour && !reduceMotion.matches) animate();
       }
       effects.update({ look, eye, focus: map.transform.cameraToCenterDistance / (512 * 2 ** zoom * meter), aspect: clientWidth / clientHeight });
       renderer.resetState();
@@ -766,6 +766,7 @@ const buildings3d = (() => {
     },
   };
 
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let animateTimer = 0;
   function animate() {
     animateTimer ||= setTimeout(() => {
