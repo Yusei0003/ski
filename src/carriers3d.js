@@ -4,13 +4,14 @@
 // lifts3d.js が作ったワイヤーに沿って、上り → 山頂の折り返し → 下り → 麓の折り返し、と回り続ける。
 //   大きさ … OpenStreetMap の定員 (aerialway:occupancy)。フード付き (aerialway:bubble) はフードも付ける
 //   速さ   … 所要時間 (aerialway:duration) があればそこから、無ければ種類ごとの標準
-//   間隔   … データに無いので、種類ごとの標準
+//   間隔   … データに無いので、種類ごとの標準。景色が見やすいように、数は実際の半分ほどにしている (THIN)
 // 「乗ってみる」の間は、乗っているリフトのいすを、カメラと同じ速さで動かす。
 // 近くのリフトだけを、同じ形をまとめて描く (InstancedMesh)。描画は buildings.js が受け持つ。
 // ---------------------------------------------------------------------------
 
 const carriers3d = (() => {
   const REACH = 1200; // いすを描く範囲 (m)
+  const THIN = 2; // いすの間隔を標準の何倍にするか
   const LIMIT = 1200; // 1 つの形で一度に描く数の上限
   const PAINTS = ['#d5dbe0', '#c8372d', '#2f6db5', '#e8e4da', '#3a4650', '#e0a526']; // ゴンドラの色 (リフトごと)
 
@@ -104,7 +105,7 @@ const carriers3d = (() => {
       const type = typeOf(p, winter);
       const { speed, gap } = paceOf(p, type);
       const total = p.loop.at(-1).s;
-      const count = gap ? Math.max(2, Math.round(total / gap)) : 2; // ロープウェイは 2 台
+      const count = gap ? Math.max(2, Math.round(total / (gap * THIN))) : 2; // ロープウェイは 2 台
       const xs = p.loop.map((q) => q.x);
       const zs = p.loop.map((q) => q.z);
       const paint = type.kind === 'gondola' || type.kind === 'cable_car' ? PAINTS[i % PAINTS.length] : '#ffffff';
