@@ -1995,17 +1995,45 @@ const SKI_LINE_LAYERS = ['run-areas', 'runs-casing', 'runs', 'lifts', 'lifts-das
 
 let uiHidden = false;
 let uiHintTimer = 0;
+let uiHints = 0;
 function setUiHidden(on) {
   uiHidden = on;
   document.body.classList.toggle('ui-hidden', on);
   for (const id of SKI_LINE_LAYERS) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'none' : 'visible');
   }
+  // 戻し方の案内は、何度も出ると邪魔なので最初の 2 回だけ
   const touch = window.matchMedia('(pointer: coarse)').matches;
-  $('ui-hint').textContent = !on ? '' : touch ? '画面をタップすると、表示が戻ります' : '画面をクリックするか H キーで、表示が戻ります';
+  $('ui-hint').textContent = !on || uiHints >= 2 ? '' : touch ? '画面をタップすると、表示が戻ります' : '画面をクリックするか H キーで、表示が戻ります';
   clearTimeout(uiHintTimer);
-  if (on) uiHintTimer = setTimeout(() => ($('ui-hint').textContent = ''), 3500);
+  if (on) {
+    uiHints++;
+    uiHintTimer = setTimeout(() => ($('ui-hint').textContent = ''), 3500);
+  } else armAutoHide();
 }
+
+// 滑走中・乗車中は、しばらく触らなければ自動で消す。一時停止中や、説明・パネルを開いて読んでいる間は消さない
+const AUTO_HIDE_MS = 4000;
+let autoHideTimer = 0;
+const touching = new Set(); // 押している指・マウス
+function armAutoHide() {
+  clearTimeout(autoHideTimer);
+  if (tour?.kind !== 'path' || uiHidden || !$('autohide-toggle').checked) return;
+  autoHideTimer = setTimeout(() => {
+    const reading = !$('info').classList.contains('minimized') || (isCompactScreen() && !$('panel').classList.contains('collapsed'));
+    if (tour?.paused || touching.size || reading) armAutoHide();
+    else setUiHidden(true);
+  }, AUTO_HIDE_MS);
+}
+window.addEventListener('pointerdown', (e) => touching.add(e.pointerId), true);
+for (const type of ['pointerup', 'pointercancel']) {
+  window.addEventListener(type, (e) => {
+    touching.delete(e.pointerId);
+    armAutoHide();
+  }, true);
+}
+$('autohide-toggle').addEventListener('change', armAutoHide);
+
 for (const id of ['hide-ui', 'hide-ui-map']) $(id).addEventListener('click', () => setUiHidden(true));
 
 {
@@ -2227,6 +2255,8 @@ function setFreeLook(on) {
   map.setMaxPitch(on ? 175 : MAX_PITCH);
   setAreaLabelsVisible(!on);
   document.body.classList.toggle('free-look', on);
+  if (!on && uiHidden) setUiHidden(false); // 滑り終えたら表示を戻す
+  armAutoHide(); // 滑り始めたら数え始め、終えたら止める
 }
 
 {
