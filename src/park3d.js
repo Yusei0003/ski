@@ -128,6 +128,29 @@ const park3d = (() => {
         dye: (s, t) => Math.abs(s - size / 2) < 0.3 && Math.abs(t) < half,
       };
     },
+    // ハーフパイプ。地面は掘れないので、両側に壁を盛る。size は長さ
+    halfpipe({ size }) {
+      const [flat, r, wall, deck] = [2.5, 4, 3.9, 2]; // 底の平らな所の半分・壁の丸み・壁の幅・壁の上の平らな所
+      const top = r - Math.sqrt(r * r - wall * wall);
+      const edge = flat + wall + deck;
+      return {
+        ss: steps(-size / 2 - 0.5, size / 2 + 0.5, 1.5, [-size / 2, size / 2]),
+        ts: steps(-edge - top * 1.3, edge + top * 1.3, 0.5, [flat, flat + wall - 0.5, flat + wall - 0.2, flat + wall, edge].flatMap((t) => [-t, t])),
+        height(s, t) {
+          if (Math.abs(s) > size / 2) return 0;
+          const x = Math.abs(t) - flat;
+          if (x <= 0) return 0;
+          return x < wall ? r - Math.sqrt(r * r - x * x) : top - Math.max(0, x - wall - deck) / 1.3;
+        },
+        dye: (s, t) => Math.abs(Math.abs(t) - flat - wall - 0.25) < 0.26,
+      };
+    },
+    // 雪の円すい (ボルケーノ)。size は直径
+    volcano({ size }) {
+      const top = 0.28 * size;
+      const list = steps(-size / 2, size / 2, 0.5);
+      return { ss: list, ts: list, height: (s, t) => Math.min(top * 0.85, top * Math.max(0, 1 - Math.hypot(s, t) / (size / 2))) };
+    },
     // 弧を描く土手 (バンク)。at が土手の真ん中で、滑る人はその内側を回る
     bank({ size, side = 1 }) {
       const r = size * 0.6;
@@ -253,6 +276,8 @@ const park3d = (() => {
     wave: ride,
     table: ride,
     bank: ride,
+    halfpipe: ride,
+    volcano: ride,
     box: boxes(), // まっすぐなボックス
     downBox: boxes({ profile: DOWN }),
     narrowBox: boxes({ half: 0.16 }),
