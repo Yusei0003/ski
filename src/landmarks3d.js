@@ -220,11 +220,12 @@ const landmarks3d = (() => {
           mat4 m = projectionMatrix * modelViewMatrix;
           vec3 p = vec3(position.x, position.y * exag, position.z);
           float dist = distance(eye, p);
+          vNear = smoothstep(2500.0, 5000.0, dist);
+          p.y += 20.0 * vNear; // 尾根で下の地形がはみ出して黒い線に見えないよう、わずかに持ち上げる
           gl_Position = m * vec4(p, 1.0);
           // 遠くの粗い地形に埋もれないよう前後の判定だけ少し手前にし、地図の描画範囲より遠くても切れないようにする
           vec4 q = m * vec4(mix(p, eye, 0.04), 1.0);
           if (gl_Position.w > 0.0 && q.w > 0.0) gl_Position.z = min(q.z / q.w, 0.99999) * gl_Position.w;
-          vNear = smoothstep(2500.0, 5000.0, dist);
           vHaze = 0.35 * smoothstep(6000.0, 45000.0, dist);
         }`,
       fragmentShader: `
