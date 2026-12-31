@@ -1,0 +1,394 @@
+// ---------------------------------------------------------------------------
+// スノーパーク (キッカー・ボックス・レールなど) の立体表示 (冬だけ)
+//
+// 場所と種類は src/resorts.js の park.items に書く (公式の配置図をもとにする)。
+//   { type, size, name, at: [経度, 緯度] (アイテムの中心), heading: 滑る向き (北から時計回りの度) }
+//   size … キッカーは飛び出し口から着地の斜面までの長さ、ボックス・レールは全長 (m)
+// 高さや幅は公開されていないので、size から決めた標準的な形にする。
+// キッカーの真ん中を通るコースでは、滑るときに踏み切って飛ぶ (hopAlong)。
+// 描画は buildings.js が受け持つ。
+// ---------------------------------------------------------------------------
+
+const park3d = (() => {
+  const SNOW = [0.95, 0.97, 1];
+  const DYE = [0.2, 0.5, 0.95]; // 踏み切りと着地の目印に雪へ吹き付ける色
+  const DECK = [0.13, 0.14, 0.16];
+  const PANEL = [0.93, 0.42, 0.1];
+  const STEEL = [0.55, 0.58, 0.62];
+  const BURY = 0.8; // 地形の細かい凸凹で浮かないよう、縁を地面の下まで伸ばす (m)
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  // キッカーの寸法 (m)。踏み切りの先端を 0 として、手前 ramp から上り、table の平らな部分の先に land の下り斜面がある
+  function kickerSize(size) {
+    const top = 0.45 + 0.19 * size;
+    return { top, deck: top * 0.55, ramp: 2.5 + 0.95 * size, table: size, land: 2.5 + 1.3 * size, lipWidth: 2.8 + 0.15 * size, width: 5 + 0.5 * size };
+  }
+  const rampHeight = (k, s) => k.top * Math.max(0, 1 + s / k.ramp) ** 1.6;
+  const deckHeight = (k, s) => (s < 0 ? k.deck * Math.max(0, 1 + s / k.ramp) : s < k.table ? k.deck : k.deck * Math.max(0, 1 - (s - k.table) / k.land));
+
+  // ---- 形: アイテムごとの座標 [滑る向き s, 右 t, 地面からの高さ h] (m) の三角形の並び
+
+  function makeShape() {
+    const points = [];
+    const colors = [];
+    const tri = (a, b, c, color) => {
+      points.push(a, b, c);
+      colors.push(color, color, color);
+    };
+    const quad = (a, b, c, d, color) => {
+      tri(a, b, c, color);
+      tri(a, c, d, color);
+    };
+    return { points, colors, tri, quad };
+  }
+
+  // 雪の山: ss と ts の格子の上に、高さ heightOf(s, t) の面を張る
+  function mound(shape, ss, ts, heightOf, colorOf = () => SNOW) {
+    const at = (s, t) => {
+      const h = heightOf(s, t);
+      return [s, t, h > 0.02 ? h : -BURY];
+    };
+    for (let i = 1; i < ss.length; i++) {
+      for (let j = 1; j < ts.length; j++) {
+        const [s0, s1, t0, t1] = [ss[i - 1], ss[i], ts[j - 1], ts[j]];
+        const q = [at(s0, t0), at(s1, t0), at(s1, t1), at(s0, t1)];
+        if (q.every((p) => p[2] === -BURY)) continue;
+        shape.quad(...q, colorOf((s0 + s1) / 2, (t0 + t1) / 2));
+      }
+    }
+  }
+
+  const steps = (from, to, step, extra = []) => {
+    const n = Math.max(1, Math.ceil((to - from) / step));
+    const list = Array.from({ length: n + 1 }, (_, i) => lerp(from, to, i / n));
+    return [...new Set([...list, ...extra.filter((v) => v > from && v < to)])].sort((a, b) => a - b);
+  };
+
+  function kicker(shape, size) {
+    const k = kickerSize(size);
+    const lip = k.lipWidth / 2;
+    const half = k.width / 2;
+    // 踏み切り台は先端で切り立つので、先端のすぐ先までの格子を別に作る
+    const deckTs = steps(-half - k.deck - 0.6, half + k.deck + 0.6, 0.5, [-half, half]);
+    mound(
+      shape,
+      steps(-k.ramp, k.table + k.land, 0.6, [0, k.table - 0.15, k.table + 0.15]),
+      deckTs,
+      (s, t) => deckHeight(k, s) - Math.max(0, Math.abs(t) - half),
+      (s, t) => (Math.abs(s - k.table) < 0.15 && Math.abs(t) < half ? DYE : SNOW),
+    );
+    const slope = 0.5; // 踏み切り台の横の面の傾き
+    const rampTs = steps(-lip - k.top * slope - 0.3, lip + k.top * slope + 0.3, 0.4, [-lip, -lip + 0.2, lip - 0.2, lip]);
+    const height = (s, t) => rampHeight(k, s) - Math.max(0, Math.abs(t) - lip) / slope;
+    mound(shape, steps(-k.ramp, 0, 0.5, [-0.35]), rampTs, height, (s, t) =>
+      Math.abs(t) < lip && (s > -0.35 || (Math.abs(t) > lip - 0.2 && s > -k.ramp * 0.6)) ? DYE : SNOW,
+    );
+    for (let j = 1; j < rampTs.length; j++) {
+      const [a, b] = [rampTs[j - 1], rampTs[j]].map((t) => [t, Math.max(-BURY, height(0, t))]);
+      shape.quad([0, a[0], a[1]], [0, a[0], -BURY], [0, b[0], -BURY], [0, b[0], b[1]], SNOW);
+    }
+  }
+
+  // 尾根のように両側から越えるスパイン。尾根は滑る向きに伸びる
+  function spine(shape, size) {
+    const top = 0.6 + 0.12 * size;
+    const half = 1.2 + 0.32 * size;
+    mound(
+      shape,
+      steps(-size / 2, size / 2, 0.6),
+      steps(-half, half, 0.3, [-0.15, 0.15]),
+      (s, t) => top * Math.min(1, (1 - Math.abs(s) / (size / 2)) * 2.2) * (1 - Math.abs(t) / half) ** 1.4,
+      (s, t) => (Math.abs(t) < 0.15 && Math.abs(s) < size * 0.4 ? DYE : SNOW),
+    );
+  }
+
+  // a から b までの太さ r の筒
+  function tube(shape, a, b, r, color, sides = 10) {
+    const ring = (p, i) => {
+      const angle = (i / sides) * 2 * Math.PI;
+      return [p[0], p[1] + Math.cos(angle) * r, p[2] + Math.sin(angle) * r];
+    };
+    for (let i = 0; i < sides; i++) {
+      shape.quad(ring(a, i), ring(b, i), ring(b, i + 1), ring(a, i + 1), color);
+      shape.tri(a, ring(a, i), ring(a, i + 1), color);
+      shape.tri(b, ring(b, i), ring(b, i + 1), color);
+    }
+  }
+
+  // 上に乗るもの共通の、乗り口の雪のスロープ
+  function runIn(shape, start, height, half = 0.9) {
+    const length = 2.2 + height * 3;
+    mound(shape, steps(start - length, start - 0.35, 0.5), steps(-half - 0.5, half + 0.5, 0.35, [-half, half]), (s, t) => {
+      const up = (s - (start - length)) / (length - 0.35);
+      return height * 0.95 * Math.min(1, up * 1.05) - Math.max(0, Math.abs(t) - half) * 1.6;
+    });
+    const h = height * 0.95;
+    shape.quad([start - 0.35, -half, h], [start - 0.35, -half, -BURY], [start - 0.35, half, -BURY], [start - 0.35, half, h], SNOW);
+  }
+
+  const posts = (shape, list, t = 0) => {
+    for (const [s, h] of list) {
+      shape.quad([s - 0.06, t - 0.05, h], [s + 0.06, t - 0.05, h], [s + 0.06, t - 0.05, -BURY], [s - 0.06, t - 0.05, -BURY], STEEL);
+      shape.quad([s - 0.06, t + 0.05, h], [s + 0.06, t + 0.05, h], [s + 0.06, t + 0.05, -BURY], [s - 0.06, t + 0.05, -BURY], STEEL);
+      shape.quad([s - 0.06, t - 0.05, h], [s - 0.06, t + 0.05, h], [s - 0.06, t + 0.05, -BURY], [s - 0.06, t - 0.05, -BURY], STEEL);
+      shape.quad([s + 0.06, t - 0.05, h], [s + 0.06, t + 0.05, h], [s + 0.06, t + 0.05, -BURY], [s + 0.06, t - 0.05, -BURY], STEEL);
+    }
+  };
+
+  // 箱形のボックス。途中から下るもの (フラットダウン) は bend で折れる
+  function box(shape, size) {
+    const half = 0.28;
+    const line = [[-size / 2, 0.6], [0, 0.6], [size / 2, 0.22]]; // [s, 上面の高さ]
+    for (let i = 1; i < line.length; i++) {
+      const [[s0, h0], [s1, h1]] = [line[i - 1], line[i]];
+      shape.quad([s0, -half, h0], [s1, -half, h1], [s1, half, h1], [s0, half, h0], DECK);
+      for (const t of [-half, half]) {
+        shape.quad([s0, t, h0 - 0.03], [s1, t, h1 - 0.03], [s1, t, h1 - 0.4], [s0, t, h0 - 0.4], PANEL);
+        tube(shape, [s0, t, h0], [s1, t, h1], 0.035, STEEL, 6);
+      }
+    }
+    for (const [s, h] of [line[0], line[2]]) shape.quad([s, -half, h], [s, half, h], [s, half, h - 0.4], [s, -half, h - 0.4], PANEL);
+    for (const t of [-half, half]) posts(shape, [[-size / 2 + 0.3, 0.3], [0, 0.3]], t);
+    runIn(shape, -size / 2, 0.6);
+  }
+
+  // レール: tubes は管を並べる位置、rise は出口の高さの増え方 (キャノンは先が上がる)
+  function rail(shape, size, { tubes = [0], radius = 0.17, color = DECK, rise = 0 } = {}) {
+    const h = 0.5;
+    for (const t of tubes) {
+      tube(shape, [-size / 2, t, h - radius], [size / 2, t, h + rise - radius], radius, color);
+      posts(shape, [-0.42, 0, 0.42].map((k) => [k * size, h + rise * (k + 0.5) - radius * 1.5]), t);
+    }
+    if (tubes.length > 1) for (let i = 0; i <= 6; i++) tube(shape, [lerp(-size / 2, size / 2, i / 6) - 0.03, 0, h - 0.12], [lerp(-size / 2, size / 2, i / 6) + 0.03, 0, h - 0.12], 0.17, color, 4);
+    runIn(shape, -size / 2, h);
+  }
+
+  const SHAPES = {
+    kicker,
+    spine,
+    box,
+    pipe: (shape, size) => rail(shape, size),
+    double: (shape, size) => rail(shape, size, { tubes: [-0.17, 0.17], radius: 0.045, color: STEEL }),
+    cannon: (shape, size) => rail(shape, size, { rise: 0.7 }),
+  };
+
+  // ---- 地図への置き方
+
+  // アイテムの座標 [s, t] → [経度, 緯度]。キッカーは中心から踏み切りの先端までずらす
+  function placer({ type, size, at, heading }) {
+    const k = type === 'kicker' && kickerSize(size);
+    const shift = k ? (k.ramp - k.table - k.land) / 2 : 0;
+    const [sin, cos] = [Math.sin((heading * Math.PI) / 180), Math.cos((heading * Math.PI) / 180)];
+    const north = 110990;
+    const east = 111320 * Math.cos((at[1] * Math.PI) / 180);
+    return {
+      lngLat: (s, t) => [at[0] + ((s + shift) * sin + t * cos) / east, at[1] + ((s + shift) * cos - t * sin) / north],
+      local([lng, lat]) {
+        const [x, y] = [(lng - at[0]) * east, (lat - at[1]) * north];
+        return [x * sin + y * cos - shift, x * cos - y * sin];
+      },
+    };
+  }
+
+  const MARGIN = 8; // 影を落とす範囲を、アイテムの周りにこれだけ広げる (m)
+  const CELL = 1.5; // 影を載せる地面の格子の間隔 (m)
+  const PIXELS = 7; // 影の画像の細かさ (1 m あたりの画素)
+
+  // アイテムと周りの地面の標高を求めておく。elevations: [経度, 緯度] の並び → 標高の並び
+  async function prepare(resort, elevations) {
+    const items = (resort.park?.items || []).map((item) => {
+      const shape = makeShape();
+      SHAPES[item.type](shape, item.size);
+      const { lngLat } = placer(item);
+      const range = (k) => {
+        const list = shape.points.map((q) => q[k]);
+        const [from, to] = [list.reduce((a, b) => Math.min(a, b)) - MARGIN, list.reduce((a, b) => Math.max(a, b)) + MARGIN];
+        const n = Math.ceil((to - from) / CELL);
+        return Array.from({ length: n + 1 }, (_, i) => lerp(from, to, i / n));
+      };
+      const [ss, ts] = [range(0), range(1)];
+      const floor = ss.flatMap((s) => ts.map((t) => [s, t]));
+      return { item, shape, ss, ts, floor, lngLats: [...shape.points, ...floor].map(([s, t]) => lngLat(s, t)) };
+    });
+    if (!items.length) return null;
+    const ground = await elevations(items.flatMap((p) => p.lngLats));
+    if (ground.some((h) => h == null)) return null;
+    let from = 0;
+    for (const p of items) p.ground = ground.slice(from, (from += p.lngLats.length));
+    return items;
+  }
+
+  // 雪は白い地面に溶け込まないよう、面の向きで明るさを付けた色にする
+  function shadeOf(color, normal, look) {
+    const [nx, ny, nz] = normal;
+    const { dir } = look.sun;
+    const sunny = nx * dir[0] + ny * dir[1] + nz * dir[2] - dir[1]; // 平らな雪面と比べた日の当たり方
+    const light = 1 - 0.45 * (1 - Math.max(0, ny)) + (look.shadow ? 0.5 * Math.min(0, sunny) + 0.12 * Math.max(0, sunny) : 0);
+    if (color !== SNOW && color !== DYE) return color.map((v) => v * (0.55 + 0.45 * Math.min(1, Math.max(0, light))));
+    const k = Math.min(1, Math.max(0.3, light - 0.06));
+    return color.map((v, i) => v * lerp(look.shade[i] * 0.9 + 0.1, 1, k));
+  }
+
+  function build(THREE, items, project, exag, look) {
+    const group = new THREE.Group();
+    const position = [];
+    const colors = [];
+    const decals = [];
+    for (const { item, shape, ss, ts, floor, lngLats, ground } of items) {
+      const count = shape.points.length;
+      const world = lngLats.map((p, i) => {
+        const [x, y] = project(p);
+        return [x, ground[i] * exag + (i < count ? shape.points[i][2] : 0.03), -y];
+      });
+      for (let i = 0; i < count; i += 3) {
+        const [a, b, c] = [world[i], world[i + 1], world[i + 2]];
+        const [u, v] = [b, c].map((q) => q.map((w, k) => w - a[k]));
+        // 雪の面は、どれも外側がこの向きになる順に点を並べてある
+        const n = [u[2] * v[1] - u[1] * v[2], u[0] * v[2] - u[2] * v[0], u[1] * v[0] - u[0] * v[1]];
+        const size = Math.hypot(...n) || 1;
+        const color = shadeOf(shape.colors[i], n.map((w) => w / size), look);
+        position.push(...a, ...b, ...c);
+        colors.push(...color, ...color, ...color);
+      }
+      if (look.shadow) decals.push(shadowDecal(THREE, item, shape, ss, ts, floor.map((_, i) => world[count + i]), look));
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    group.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })), ...decals);
+    return {
+      group,
+      update(eye) {
+        for (const d of decals) d.material.uniforms.eye.value.copy(eye);
+      },
+      dispose() {
+        for (const m of group.children) {
+          m.geometry.dispose();
+          m.material.uniforms?.map.value.dispose();
+          m.material.dispose();
+        }
+      },
+    };
+  }
+
+  // 雪面に落ちる影: 形を太陽の向きに地面へ倒した絵を作り、地形に沿った板に貼る
+  function shadowDecal(THREE, item, shape, ss, ts, floor, look) {
+    const [s0, s1, t0, t1] = [ss[0], ss.at(-1), ts[0], ts.at(-1)];
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil((s1 - s0) * PIXELS);
+    canvas.height = Math.ceil((t1 - t0) * PIXELS);
+    const [x, y, z] = look.sun.dir;
+    const angle = (item.heading * Math.PI) / 180;
+    const stretch = Math.min(1 / Math.max(y, 0.05), 3.5); // 朝夕の長い影は、板からはみ出さない長さにとどめる
+    const flat = Math.hypot(x, z) || 1;
+    const fall = [-(x * Math.sin(angle) - z * Math.cos(angle)), -(x * Math.cos(angle) + z * Math.sin(angle))].map((v) => (v / flat) * stretch * flat);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = ctx.strokeStyle = '#fff';
+    const draw = (q, k) => {
+      const h = Math.max(0, q[2]);
+      ctx[k ? 'lineTo' : 'moveTo']((q[0] + fall[0] * h - s0) * PIXELS, (q[1] + fall[1] * h - t0) * PIXELS);
+    };
+    for (let i = 0; i < shape.points.length; i += 3) {
+      const tri = shape.points.slice(i, i + 3);
+      if (tri.every((q) => q[2] < 0.05)) continue;
+      ctx.beginPath();
+      tri.forEach(draw);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    const map = new THREE.CanvasTexture(canvas);
+    map.flipY = false;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(floor.flat(), 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(ss.flatMap((s) => ts.flatMap((t) => [(s - s0) / (s1 - s0), (t - t0) / (t1 - t0)])), 2));
+    const index = [];
+    for (let i = 0; i < ss.length - 1; i++) {
+      for (let j = 0; j < ts.length - 1; j++) {
+        const a = i * ts.length + j;
+        index.push(a, a + 1, a + ts.length, a + 1, a + ts.length + 1, a + ts.length);
+      }
+    }
+    geometry.setIndex(index);
+    const material = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      transparent: false, // アイテムや木より先に描く
+      depthWrite: false,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.SrcAlphaFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
+      uniforms: { map: { value: map }, eye: { value: new THREE.Vector3() }, shade: { value: new THREE.Color(...look.shade) } },
+      vertexShader: `
+        uniform vec3 eye;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          mat4 m = projectionMatrix * modelViewMatrix;
+          gl_Position = m * vec4(position, 1.0);
+          // 地図の地形とのわずかなずれで隠れないよう、前後の判定だけ手前にする
+          vec4 q = m * vec4(mix(position, eye, 0.02), 1.0);
+          if (gl_Position.w > 0.0 && q.w > 0.0) gl_Position.z = q.z / q.w * gl_Position.w;
+        }`,
+      fragmentShader: `
+        uniform sampler2D map;
+        uniform vec3 shade;
+        varying vec2 vUv;
+        void main() {
+          float a = texture2D(map, vUv).a;
+          if (a < 0.02) discard;
+          gl_FragColor = vec4(shade, a * 0.42);
+        }`,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.renderOrder = -0.45; // 雪面の質感の後、建物の前
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  // 線 coords に沿って滑るときの、出発点からの距離 (m) → 雪面から浮く高さ (m)。キッカーを通らなければ null
+  function hopAlong(resort, path) {
+    const jumps = [];
+    for (const item of resort.park?.items || []) {
+      if (item.type !== 'kicker') continue;
+      const k = kickerSize(item.size);
+      const { local } = placer(item);
+      let before = local(path.at(0));
+      for (let d = 1; d <= path.total; d++) {
+        const now = local(path.at(d));
+        if (before[0] < 0 && now[0] >= 0 && Math.abs(now[1]) < k.lipWidth / 2) {
+          jumps.push({ k, lip: d - now[0] });
+          break;
+        }
+        before = now;
+      }
+    }
+    if (!jumps.length) return null;
+    return (d) => {
+      for (const { k, lip } of jumps) {
+        const s = d - lip;
+        if (s < -k.ramp || s > k.table + k.land) continue;
+        if (s < 0) return rampHeight(k, s);
+        // 踏み切りの傾きのまま飛び出し、着地の斜面へ放物線で下りる
+        const reach = k.table + k.land * 0.4;
+        if (s > reach) return deckHeight(k, s);
+        const climb = (1.6 * k.top) / k.ramp;
+        return k.top + climb * s - ((k.top + climb * reach - deckHeight(k, reach)) * s * s) / (reach * reach);
+      }
+      return 0;
+    };
+  }
+
+  // 地図に出す名前。遠くではパーク全体の名前、近づくとアイテムごとの名前にする
+  function poisOf({ park }) {
+    if (!park) return [];
+    const label = (name, lngLat, zooms) => ({ kind: 'park', name, lngLat, size: 0, ...zooms });
+    return [
+      ...park.items.map((item) => label(item.name, item.at, { minZoom: 16.8 })),
+      ...park.areas.map(({ name, at }) => label(name, at, { maxZoom: 16.8 })),
+    ];
+  }
+
+  return { prepare, build, hopAlong, poisOf };
+})();

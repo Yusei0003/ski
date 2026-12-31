@@ -4,7 +4,8 @@
 //              "season": "winter", "time": "morning|noon|evening", "weather": "clear|cloudy|storm", "width": 1280, "height": 800 }]
 //   "eye" / "look": [経度, 緯度, 高さ] … center などの代わりに、カメラの位置と見る点を指定 (高さは起伏の強調込みの標高 m)
 //   "highlight": "ヤマバト" … その名前のコースを水色で目立たせる
-//   "lifts" / "peaks" / "trees": true … リフト / 有名な山 / (滑走中・乗車中の) 木の立体表示を待つ, "ride": "ビスタ" / "run": "ハヤブサ" … その名前のリフトに乗車中 / コースを滑走中 / "route": "やさしめ" (+ "area": "八方") … 頂上から麓までを滑走中の画面 (camera: pov・chase など。無ければアプリの既定, wait: 乗ってからの秒数)
+//   "lifts" / "peaks" / "trees": true … リフト / 有名な山 / (滑走中・乗車中の) 木の立体表示を待つ, "ride": "ビスタ" / "run": "ハヤブサ" … その名前のリフトに乗車中 / コースを滑走中 / "route": "やさしめ" (+ "area": "八方") … 頂上から麓までを滑走中の画面 (camera: pov・chase など。無ければアプリの既定, wait: 乗ってからの秒数, at: 秒数の代わりに、全長の何 % まで進んだ所か)
+//   "clean": true … ボタンや説明を隠す, "park": true … スノーパークのアイテムを待つ
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 
@@ -25,6 +26,7 @@ async function shoot(s) {
   await page.waitForFunction(() => /スキー場 \d+ か所/.test(document.querySelector('#status')?.textContent || ''), null, { timeout: 180000 });
   if (s.buildings) await page.waitForFunction(() => buildings3d.count > 0, null, { timeout: 120000 });
   if (s.lifts) await page.waitForFunction(() => buildings3d.lifts.length > 0, null, { timeout: 120000 });
+  if (s.park) await page.waitForFunction(() => buildings3d.parkReady, null, { timeout: 120000 });
   if (s.peaks) await page.waitForFunction(() => buildings3d.peaksReady, null, { timeout: 120000 });
   await page.evaluate(() => { trees3d.autoReach = false; }); // ソフトウェア描画は遅いので、木の範囲を自動で狭めさせない
   for (const key of ['season', 'time', 'weather']) if (s[key]) await page.$eval(`[data-${key}=${s[key]}]`, (b) => b.click());
@@ -60,12 +62,20 @@ async function shoot(s) {
     await idle(page, 60000);
     await page.evaluate(() => { speedInput.value = speedInput.max; });
     await page.evaluate((s) => { if (s.camera) setCameraMode(s.camera); if (!s.cardOnly) document.querySelector('.go').click(); }, s);
-    await page.waitForTimeout((s.wait || 20) * 1000);
+    if (s.at) {
+      // 描画が遅いと 1 コマで大きく進むので、近づいたら速度を落とす
+      await page.waitForFunction((at) => {
+        const done = parseFloat(document.getElementById('info-progress-bar')?.style.width) || 0;
+        if (done >= at - 6) speedInput.value = speedInput.min;
+        return done >= at;
+      }, s.at, { timeout: 240000 });
+    } else await page.waitForTimeout((s.wait || 20) * 1000);
     await page.evaluate(() => tour?.kind === 'path' && !tour.paused && togglePause());
     await page.waitForTimeout(15000);
     if (s.trees) await page.waitForFunction(() => trees3d.ready, null, { timeout: 120000 }).catch(() => console.log('  木の用意が終わっていません'));
     if (s.trees) console.log(`  木 ${await page.evaluate(() => trees3d.drawn)} 本`);
   }
+  if (s.clean) await page.addStyleTag({ content: '#panel, #info, #flight-hud, .maplibregl-ctrl-top-right { display: none !important; }' });
   await page.screenshot({ path: `${outDir}/${s.name}.png`, timeout: 120000 });
   await page.close();
 }

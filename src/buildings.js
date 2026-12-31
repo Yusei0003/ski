@@ -30,6 +30,9 @@ const buildings3d = (() => {
   let state = null; // { resort, parsed, ground }
   let liftData = null; // 地面の高さまで調べたリフト (lifts3d.prepare の結果)
   let liftMesh = null; // lifts3d.build の結果
+  let parkData = null; // スノーパークのアイテム (park3d.prepare の結果)
+  let parkMesh = null;
+  let shownResort = null; // 表示中のエリア (resorts.js の 1 件)
   let peakData = null; // 有名な山の標高と写真 (landmarks3d.prepare の結果)
   let peakMeshes = [];
   let forest = null; // trees3d.create の結果
@@ -186,7 +189,7 @@ const buildings3d = (() => {
   }
 
   const POI_ICONS = {
-    lift: '🚡', food: '🍴', hotel: '🏨', lodge: '🏡', onsen: '♨️', toilet: '🚻', firstaid: '⛑️', info: 'ℹ️', shop: '🛍️', parking: '🅿️',
+    lift: '🚡', food: '🍴', hotel: '🏨', lodge: '🏡', onsen: '♨️', toilet: '🚻', firstaid: '⛑️', info: 'ℹ️', shop: '🛍️', parking: '🅿️', park: '🏂',
   };
 
   function centroidOf(ring) {
@@ -602,6 +605,7 @@ const buildings3d = (() => {
       mesh = null;
     }
     rebuildLifts();
+    rebuildPark();
     rebuildPeaks();
     if (!state?.ground) {
       map.triggerRepaint();
@@ -669,6 +673,17 @@ const buildings3d = (() => {
     for (const id of ['lifts', 'lifts-dash']) map.setPaintProperty(id, 'line-opacity', opacity);
   }
 
+  function rebuildPark() {
+    if (parkMesh) {
+      scene.remove(parkMesh.group);
+      parkMesh.dispose();
+      parkMesh = null;
+    }
+    if (!parkData || !look.winter) return;
+    parkMesh = park3d.build(THREE, parkData, makeProjector(origin), map.getTerrain()?.exaggeration ?? 1, look);
+    scene.add(parkMesh.group);
+  }
+
   function setSnowSurface(next) {
     if (snowSurface) {
       scene.remove(snowSurface.mesh);
@@ -728,6 +743,10 @@ const buildings3d = (() => {
       const eye = new THREE.Vector3((at.x - base.x) / meter, map.transform.getCameraAltitude(), (at.y - base.y) / meter);
       const height = eye.y - map.transform.elevation;
       if (mesh) mesh.visible = zoom > 11.5;
+      if (parkMesh) {
+        parkMesh.group.visible = zoom > 13.5;
+        parkMesh.update(eye);
+      }
       const { clientWidth, clientHeight } = map.getContainer();
       if (liftMesh) {
         liftMesh.group.visible = zoom > LIFT_MIN_ZOOM;
@@ -781,7 +800,7 @@ const buildings3d = (() => {
 
   // ------------------------------------------------------------------ 施設のラベル
 
-  const POI_PRIORITY = ['lift', 'onsen', 'food', 'hotel', 'info', 'firstaid', 'toilet', 'lodge', 'shop', 'parking'];
+  const POI_PRIORITY = ['park', 'lift', 'onsen', 'food', 'hotel', 'info', 'firstaid', 'toilet', 'lodge', 'shop', 'parking'];
   const POI_MAX = 40;
   let pois = []; // 大事な順
   const poiMarkers = new Map(); // 表示中のもの (施設 → Marker)
@@ -816,6 +835,7 @@ const buildings3d = (() => {
       const placed = [];
       for (const p of pois) {
         if (keep.size >= POI_MAX) break;
+        if (p.kind === 'park' && (!look.winter || zoom < (p.minZoom ?? 0) || zoom >= (p.maxZoom ?? 99))) continue;
         if (distance(p.lngLat, [c.lng, c.lat]) > reach) continue;
         const { x, y } = map.project(p.lngLat);
         if (x < 0 || x > w || y < 0 || y > h) continue;
@@ -850,6 +870,7 @@ const buildings3d = (() => {
     setPois([]);
     state = null;
     liftData = null;
+    parkData = null;
     peakData = null;
     ride = null;
     if (scene) {
@@ -867,12 +888,19 @@ const buildings3d = (() => {
     }
     if (my !== token) return;
     origin = resort.center;
+    shownResort = resort;
     ensureLayer();
     setSnowSurface(snow3d.create(THREE, toFeatures(osm || { elements: [] }), makeProjector(origin), origin, elevationsAt));
     lifts3d.prepare(osm?.elements || [], elevations).then((prepared) => {
       if (my !== token) return;
       liftData = prepared;
       rebuildLifts();
+      map.triggerRepaint();
+    });
+    park3d.prepare(resort, elevations).then((prepared) => {
+      if (my !== token) return;
+      parkData = prepared;
+      rebuildPark();
       map.triggerRepaint();
     });
     landmarks3d.prepare(resort, demTile).then((prepared) => {
@@ -898,7 +926,7 @@ const buildings3d = (() => {
       }));
     const parsed = parse(data.elements, resort, lifts);
     state = { resort, parsed, ground: null };
-    setPois(parsed.pois);
+    setPois([...parsed.pois, ...park3d.poisOf(resort)]);
     showForest(parsed.buildings).catch(forestFailed);
     const ground = await groundOf(parsed.buildings);
     if (my !== token) return;
@@ -921,8 +949,13 @@ const buildings3d = (() => {
       const rebuildAll = next.season !== look.season;
       look = next;
       applyLight();
-      if (rebuildAll) rebuild();
-      else if (scene) rebuildPeaks();
+      if (rebuildAll) {
+        rebuild();
+        updatePois();
+      } else if (scene) {
+        rebuildPark();
+        rebuildPeaks();
+      }
       map.triggerRepaint();
     },
     // 乗車中のリフトの線 coords と今の地点。inside は一人称か。降りたら null
@@ -936,6 +969,11 @@ const buildings3d = (() => {
     },
     // リフトの線 coords の上の地点 lngLat での、ワイヤーの高さ { alt, half }。立体が無ければ null
     cableAt: (coords, lngLat) => lifts3d.cableAt(liftMesh, coords, lngLat),
+    // コースの道のり path (makePathSampler) に沿って滑るとき、キッカーで浮く高さ。キッカーが無ければ null
+    hopAlong: (path) => (look.winter && parkData ? park3d.hopAlong(shownResort, path) : null),
+    get parkReady() {
+      return !!parkMesh;
+    },
     // 立体にしたリフト (支柱の高さ height は撮影時の確認用)
     get lifts() {
       return liftMesh ? liftMesh.profiles : [];

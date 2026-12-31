@@ -25,6 +25,7 @@ const DIFFICULTY = {
   expert: { label: '上級', color: '#111111', rank: 4 },
   extreme: { label: '上級', color: '#111111', rank: 5 },
   freeride: { label: '非圧雪', color: '#f08a00', rank: 6 },
+  park: { label: 'パーク', color: '#8e24aa', rank: 6.5 }, // OSM には無い値。resorts.js の park.lines に付ける
 };
 const UNKNOWN_DIFFICULTY = { label: '不明', color: '#7a8796', rank: 7 };
 
@@ -246,13 +247,22 @@ const withNewLifts = ({ newLifts = [] }) =>
     geometry: line.map(([lon, lat]) => ({ lat, lon })),
   }));
 
+// スノーパークのキッカーを飛ぶ線を、コースとして足す (resorts.js の park.lines)
+const withParkLines = ({ park }) =>
+  (park?.lines || []).map(({ name, line }, i) => ({
+    type: 'way',
+    id: -1001 - i,
+    tags: { 'piste:type': 'downhill', 'piste:difficulty': 'park', name, 'name:ja': name, description: park.note },
+    geometry: line.map(([lon, lat]) => ({ lat, lon })),
+  }));
+
 // 今は動いていないリフトを除き、架け替えられたリフトの名前などを直す (resorts.js の closedLifts / renewedLifts)。
 // コースの線のつなぎ替え (courseFixes) もここで行う。
 // 一覧・地図の線・立体のワイヤーや乗り場の名前がすべて同じ結果になるよう、データを読んだ直後にここを通す。
 function withCorrections(id, osm) {
   const resort = window.RESORTS.find((r) => r.id === id) || {};
   const { closedLifts = {}, renewedLifts = {}, ignoredOutlines = [] } = resort;
-  const elements = withNewLifts(resort);
+  const elements = [...withNewLifts(resort), ...withParkLines(resort)];
   for (const el of withOfficialNames(resort, osm.elements.map(withCleanNames))) {
     const tags = el.tags || {};
     if (ignoredOutlines.includes(el.id)) continue;
@@ -886,7 +896,8 @@ const map = new maplibregl.Map({
         id: 'run-labels',
         type: 'symbol',
         source: 'ski',
-        filter: ['all', ['==', ['get', 'kind'], 'run'], ['!=', ['get', 'name'], '']],
+        // パークの名前はアイテムの印で出す (buildings.js)
+        filter: ['all', ['==', ['get', 'kind'], 'run'], ['!=', ['get', 'name'], ''], ['!=', ['get', 'difficulty'], 'park']],
         minzoom: 13.5,
         layout: {
           'symbol-placement': 'line',
@@ -1213,6 +1224,7 @@ async function selectResort(resort) {
     f.properties.area = assignArea(coords, areaList)?.name || 'その他';
   }
   const runs = withFinishes(resort.id, buildRunList(features), features);
+  const courses = runs.filter((r) => r.difficulty !== 'park'); // パークの線は、本数に数えない
   const lifts = buildLiftList(features);
   const lineFeatures = features.filter((f) => f.geometry.type === 'LineString');
   const bounds = lineFeatures.length
@@ -1229,7 +1241,7 @@ async function selectResort(resort) {
       name: a.name,
       bounds: areaBounds,
       labelAt: labelPosition(a, own, areaBounds),
-      runCount: runs.filter((r) => r.area === a.name).length,
+      runCount: courses.filter((r) => r.area === a.name).length,
       liftCount: lifts.filter((l) => l.area === a.name).length,
     });
   }
@@ -1245,7 +1257,7 @@ async function selectResort(resort) {
   renderItemLists();
   loadRoutes(token);
   setStatus(
-    `${resort.name}: スキー場 ${areas.filter((a) => a.name !== 'その他').length} か所 / コース ${runs.length} 本 / リフト ${lifts.length} 本 (データ: OpenStreetMap)` +
+    `${resort.name}: スキー場 ${areas.filter((a) => a.name !== 'その他').length} か所 / コース ${courses.length} 本 / リフト ${lifts.length} 本 (データ: OpenStreetMap)` +
       (notice ? '\n' + notice : ''),
   );
 }
@@ -1548,6 +1560,7 @@ function describe(item, a) {
       .map((d) => `${(DIFFICULTY[d.difficulty] || UNKNOWN_DIFFICULTY).label} ${formatLength(d.length)}`);
     return `${courseNames(item.parts).length > 1 ? 'コースをつないで' : ''}全長${len}・標高差約${drop}mを一気に滑ります。内訳は${share.join('・')}。`;
   }
+  if (item.difficulty === 'park') return `スノーパークのキッカーを順に飛ぶライン。全長${len}・標高差約${drop}m。`;
   const level = {
     novice: '初心者向け',
     easy: '初級者向け',
@@ -1822,7 +1835,9 @@ async function startPathTour(item) {
   const coords = analysis ? analysis.coords : item.coords;
 
   const path = makePathSampler(coords);
-  const baseSpeed = isLift ? 12 : item.isRoute ? 26 : 18; // [m/s] 実際より速め (頂上から麓までは長いのでさらに速く)
+  const isPark = item.difficulty === 'park';
+  const baseSpeed = isLift ? 12 : isPark ? 10 : item.isRoute ? 26 : 18; // [m/s] パークのほかは実際より速め (頂上から麓までは長いのでさらに速く)
+  const hop = isLift ? null : buildings3d.hopAlong(path); // キッカーで飛ぶ高さ
   tour.kind = 'path';
   tour.isLift = isLift;
   tour.paused = false;
@@ -1866,6 +1881,7 @@ async function startPathTour(item) {
       heading,
       groundHere,
       isLift,
+      eyeHeight: isPark ? 2 : CAMERA_MODES[cameraMode].height, // パークでは、アイテムの大きさがわかるよう本物の目の高さにする
       cable: isLift ? (p) => buildings3d.cableAt(coords, p) : null,
       ahead: (m) => path.at(d + m),
       ground,
@@ -1883,13 +1899,15 @@ async function startPathTour(item) {
       alt: lerp(look?.alt, lookAlt),
     };
     // 地形にめり込まないようにする
-    cam.alt = Math.max(cam.alt, ground(cam.pos, groundHere) + 3 * Number(exagInput.value));
+    cam.alt = Math.max(cam.alt, ground(cam.pos, groundHere) + (isPark ? 1.5 : 3) * Number(exagInput.value));
+    // カメラはなめらかに追いかける分だけ遅れているので、キッカーの高さもその地点に合わせる
+    const air = hop && cameraMode === 'pov' ? hop(d - (tour.paused ? 0 : (baseSpeed * Number(speedInput.value)) / 4)) : 0;
 
     const opts = map.calculateCameraOptionsFromTo(
       new maplibregl.LngLat(cam.pos[0], cam.pos[1]),
-      cam.alt,
+      cam.alt + air,
       new maplibregl.LngLat(look.pos[0], look.pos[1]),
-      look.alt,
+      look.alt + air * 0.5,
     );
     map.jumpTo(opts);
     tour.frame = requestAnimationFrame(step);
@@ -1930,7 +1948,7 @@ function adjustTilt(delta) {
 
 const SEAT_DROP = 2.6; // ワイヤーから乗っている人の目までの高さ (m)
 
-function cameraFor(mode, { pos, heading, groundHere, isLift, cable, ahead, ground }) {
+function cameraFor(mode, { pos, heading, groundHere, isLift, eyeHeight, cable, ahead, ground }) {
   const m = CAMERA_MODES[mode];
   const exag = Number(exagInput.value);
   const tilt = freeLook.tilt;
@@ -1951,7 +1969,7 @@ function cameraFor(mode, { pos, heading, groundHere, isLift, cable, ahead, groun
   }
   if (mode === 'pov') {
     // 自分の目線: 進行方向の先を見る (リフトはワイヤーの高さ)。距離の倍率は見る先の遠さに使う
-    const eye = (isLift ? 12 : m.height) * freeLook.heightScale;
+    const eye = (isLift ? 12 : eyeHeight) * freeLook.heightScale;
     const lookDir = heading + freeLook.yaw;
     const lookDist = Math.max(20, 120 * freeLook.distScale * (tilt < 0 ? 1 + tilt : 1));
     const lookPos = freeLook.yaw === 0 && freeLook.distScale === 1 && tilt >= 0 ? ahead(lookDist) : destination(pos, lookDir, lookDist);

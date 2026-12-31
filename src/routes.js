@@ -27,7 +27,7 @@ window.buildRunNetwork = async function (features, elevations) {
 
   const ways = [];
   for (const f of features) {
-    if (f.properties.kind !== 'run' || f.geometry.type !== 'LineString') continue;
+    if (f.properties.kind !== 'run' || f.geometry.type !== 'LineString' || f.properties.difficulty === 'park') continue;
     const ids = f.geometry.coordinates.map(addNode);
     ways.push({ props: f.properties, ids, cuts: [] });
     for (const id of new Set(ids)) nodes[id].ways++;

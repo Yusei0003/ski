@@ -21,7 +21,7 @@ const snow3d = (() => {
   function create(THREE, features, project, origin, elevationsAt) {
     const bins = new Map();
     for (const f of features) {
-      if (f.properties.kind !== 'run' || UNGROOMED.test(f.properties.grooming)) continue;
+      if (f.properties.kind !== 'run' || f.properties.difficulty === 'park' || UNGROOMED.test(f.properties.grooming)) continue;
       const pts = f.geometry.coordinates.map((p) => {
         const [x, y] = project(p);
         return [x, -y];
