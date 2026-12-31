@@ -5,7 +5,7 @@
 //   "eye" / "look": [経度, 緯度, 高さ] … center などの代わりに、カメラの位置と見る点を指定 (高さは起伏の強調込みの標高 m)
 //   "highlight": "ヤマバト" … その名前のコースを水色で目立たせる
 //   "lifts" / "peaks" / "trees": true … リフト / 有名な山 / (滑走中・乗車中の) 木の立体表示を待つ, "ride": "ビスタ" / "run": "ハヤブサ" … その名前のリフトに乗車中 / コースを滑走中 / "route": "やさしめ" (+ "area": "八方") … 頂上から麓までを滑走中の画面 (camera: pov・chase など。無ければアプリの既定, wait: 乗ってからの秒数, at: 秒数の代わりに、全長の何 % まで進んだ所か, yaw / tilt: at と一緒に使う、見回す向き)
-//   "clean": true … ボタンや説明を隠す, "park": true … スノーパークのアイテムを待つ
+//   "clean": true … ボタンや説明を隠す, "bare": true … アプリの「表示を消す」(名前と線も消える), "park": true … スノーパークのアイテムを待つ
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 
@@ -86,6 +86,10 @@ async function shoot(s) {
   // 滑走中は一時停止していても描き続けるので、止めてから撮る (描画が遅いと、画面の保存が時間切れになる)
   await page.evaluate(() => { if (tour) tour.token = null; });
   await idle(page, 60000);
+  if (s.bare) {
+    await page.evaluate(() => { setUiHidden(true); document.getElementById('ui-hint').textContent = ''; });
+    await idle(page, 60000);
+  }
   if (s.clean) await page.addStyleTag({ content: '#panel, #info, #flight-hud, .maplibregl-ctrl-top-right { display: none !important; }' });
   await page.screenshot({ path: `${outDir}/${s.name}.png`, timeout: 120000 });
   await page.close();
