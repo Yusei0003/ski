@@ -17,7 +17,6 @@ const compare = {
 const EYE_HEIGHT = 5; // 目線の高さ [m] (地形データが約10m間隔と粗いので、実際の目線より少し高め)
 // 視線 (画面中心の向き) は水平の少し下まで。山頂などは画角の上半分に入る
 const clampLook = (deg) => Math.max(-45, Math.min(-1.5, deg));
-const SKI_LINE_LAYERS = ['run-areas', 'runs-casing', 'runs', 'lifts', 'lifts-dash', 'highlight', 'lift-labels', 'run-labels'];
 
 function openCompare() {
   if (!current) return;

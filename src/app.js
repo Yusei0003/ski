@@ -1987,15 +1987,18 @@ async function startPathTour(item, from = 0) {
 }
 
 // ---------------------------------------------------------------------------
-// 表示を消す (パネル・ボタン・名前を隠して景色だけにする。地図の出典 ⓘ は残す)
+// 表示を消す (パネル・ボタン・名前・コースとリフトの線を隠して景色だけにする。地図の出典 ⓘ は残す)
 // ---------------------------------------------------------------------------
+
+// コース・リフトの線と名前 (比較画像でも使う)。圧雪した雪の帯と、リフトの立体は含めない
+const SKI_LINE_LAYERS = ['run-areas', 'runs-casing', 'runs', 'lifts', 'lifts-dash', 'highlight', 'lift-labels', 'run-labels'];
 
 let uiHidden = false;
 let uiHintTimer = 0;
 function setUiHidden(on) {
   uiHidden = on;
   document.body.classList.toggle('ui-hidden', on);
-  for (const id of ['lift-labels', 'run-labels']) {
+  for (const id of SKI_LINE_LAYERS) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'none' : 'visible');
   }
   const touch = window.matchMedia('(pointer: coarse)').matches;
