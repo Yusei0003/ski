@@ -18,7 +18,7 @@ const idle = (page, ms) =>
   page.evaluate((ms) => new Promise((r) => { const t = setTimeout(r, ms); map.once('idle', () => { clearTimeout(t); r(); }); map.triggerRepaint(); }), ms);
 
 async function shoot(s) {
-  const page = await (await browser.newContext({ viewport: { width: s.width || 1280, height: s.height || 800 } })).newPage();
+  const page = await (await browser.newContext({ viewport: { width: s.width || 1280, height: s.height || 800 }, reducedMotion: 'reduce' })).newPage();
   page.on('pageerror', (e) => console.log(`  [${s.name}] pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && console.log(`  [${s.name}] console: ${m.text()}`));
   console.log(`撮影: ${s.name}`);
@@ -75,6 +75,9 @@ async function shoot(s) {
     if (s.trees) await page.waitForFunction(() => trees3d.ready, null, { timeout: 120000 }).catch(() => console.log('  木の用意が終わっていません'));
     if (s.trees) console.log(`  木 ${await page.evaluate(() => trees3d.drawn)} 本`);
   }
+  // 滑走中は一時停止していても描き続けるので、止めてから撮る (描画が遅いと、画面の保存が時間切れになる)
+  await page.evaluate(() => { if (tour) tour.token = null; });
+  await idle(page, 60000);
   if (s.clean) await page.addStyleTag({ content: '#panel, #info, #flight-hud, .maplibregl-ctrl-top-right { display: none !important; }' });
   await page.screenshot({ path: `${outDir}/${s.name}.png`, timeout: 120000 });
   await page.close();
