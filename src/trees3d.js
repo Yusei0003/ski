@@ -381,7 +381,10 @@ const trees3d = (() => {
           vec3 p = root + right * position.x * size + up * (position.y * size - 0.04 * size);
           vUv = ${TREE_UV};
           vLight = look.z;
-          vSun = sunlight + lampAt(tree.xz) * 1.1;
+          // 照明のある側から見ると明るく、反対側から見ると影絵のように暗い。光は、照明より高い枝先には届きにくい
+          vec2 from = lampFrom(tree.xz);
+          vec3 lamp = lampAt(tree.xz + from * 4.0);
+          vSun = sunlight + lamp * (0.62 + 0.75 * dot(flat2, from)) * (1.0 - 0.75 * smoothstep(9.0, 20.0, position.y * size));
           vHaze = smoothstep(0.15, 1.0, d / ${REACH}.0) * 0.45;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
         }`,
@@ -410,6 +413,36 @@ const trees3d = (() => {
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   }
 
+  // マス (cx, cy) の木。無ければ null
+  function treeIn(data, cx, cy) {
+    const v = data.cells[cy * data.width + cx];
+    if (!v) return null;
+    const rnd = (n) => hash(cx + data.x, cy + data.y, n);
+    return {
+      x: (cx + data.x + 0.1 + 0.8 * rnd(1)) * CELL,
+      y: (cy + data.y + 0.1 + 0.8 * rnd(2)) * CELL,
+      height: data.levels[v & 7] * (0.8 + 0.4 * rnd(3)),
+      kind: (v & 8 ? 0 : KINDS) + Math.floor(rnd(4) * KINDS),
+      range: FULL + (1 - FULL) * rnd(5),
+      light: 0.86 + 0.2 * rnd(6),
+      random: rnd(7),
+    };
+  }
+
+  // 世界の座標 (x, y) から r 以内のマスの木 [{ x, y, height, conifer }]。夜の照明の影に使う
+  function near(data, x, y, r) {
+    const range = (c, c0, n) => [Math.max(0, Math.floor((c - r) / CELL - c0)), Math.min(n - 1, Math.floor((c + r) / CELL - c0))];
+    const [[x0, x1], [y0, y1]] = [range(x, data.x, data.width), range(y, data.y, data.height)];
+    const found = [];
+    for (let cy = y0; cy <= y1; cy++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        const tree = treeIn(data, cx, cy);
+        if (tree) found.push({ x: tree.x, y: tree.y, height: tree.height, conifer: tree.kind < KINDS });
+      }
+    }
+    return found;
+  }
+
   // data: prepare の結果 / origin: 地図に重ねる座標の原点 / elevationsAt: z14 のタイル座標の並び → 標高
   // juhyo: 樹氷のできる標高と風 { from: 混じり始める標高, full: 全部が樹氷になる標高, wind: 風上の方角 }
   function create(THREE, data, origin, elevationsAt, juhyo) {
@@ -436,18 +469,8 @@ const trees3d = (() => {
       const found = [];
       for (let cy = row * CHUNK; cy < Math.min(data.height, (row + 1) * CHUNK); cy++) {
         for (let cx = col * CHUNK; cx < Math.min(data.width, (col + 1) * CHUNK); cx++) {
-          const v = data.cells[cy * data.width + cx];
-          if (!v) continue;
-          const rnd = (n) => hash(cx + data.x, cy + data.y, n);
-          found.push({
-            x: (cx + data.x + 0.1 + 0.8 * rnd(1)) * CELL,
-            y: (cy + data.y + 0.1 + 0.8 * rnd(2)) * CELL,
-            height: data.levels[v & 7] * (0.8 + 0.4 * rnd(3)),
-            kind: (v & 8 ? 0 : KINDS) + Math.floor(rnd(4) * KINDS),
-            range: FULL + (1 - FULL) * rnd(5),
-            light: 0.86 + 0.2 * rnd(6),
-            random: rnd(7),
-          });
+          const tree = treeIn(data, cx, cy);
+          if (tree) found.push(tree);
         }
       }
       if (!found.length) return;
@@ -632,6 +655,6 @@ const trees3d = (() => {
     return { group, update, dispose };
   }
 
-  const api = { prepare, create, drawAtlas, randomFrom, makeShadowMaterial, TREE_SIZE, REACH, enabled: true, reach: REACH, drawn: 0, ready: false };
+  const api = { prepare, create, near, drawAtlas, randomFrom, makeShadowMaterial, TREE_SIZE, REACH, enabled: true, reach: REACH, drawn: 0, ready: false };
   return api;
 })();

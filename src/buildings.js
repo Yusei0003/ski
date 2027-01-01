@@ -802,7 +802,7 @@ const buildings3d = (() => {
         if (carriers.group.visible) moving += carriers.update(eye, dt, ride);
       }
       if (skiers) {
-        if (skiers3d.enabled) moving += skiers.update({ look, eye, exag, height, dt, slow });
+        if (people) moving += skiers.update({ look, eye, exag, height, dt, slow });
         else skiers.group.visible = false;
       }
       // いすや人が見えている間は、地図を動かしていなくても描き続ける (端末で動きを減らす設定にしていれば止めておく)
@@ -942,13 +942,16 @@ const buildings3d = (() => {
       rebuildPeaks();
       map.triggerRepaint();
     });
+    let woods = null; // 木のデータ。夜の照明の影にも使う
     const showForest = async (buildings) => {
-      const prepared = await trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort)], buildings);
+      woods = trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort)], buildings);
+      const prepared = await woods;
       if (prepared && my === token) setForest(trees3d.create(THREE, prepared, origin, elevationsAt, resort.juhyo));
     };
     const forestFailed = (e) => console.warn('木を表示できませんでした', e);
     const showNight = async (buildings) => {
-      const plan = await night3d.prepare(resort, features, buildings, makeProjector(resort.center), elevations);
+      const trees = await woods.catch(() => null);
+      const plan = await night3d.prepare(resort, features, buildings, makeProjector(resort.center), elevations, trees);
       if (my === token) setNight(plan);
     };
     const nightFailed = (e) => console.warn('夜の明かりを準備できませんでした', e);

@@ -110,6 +110,7 @@
     </div>
     <div class="hud-group">
       <button id="hud-drone" class="wide" aria-pressed="false" aria-label="ドローン視点">🚁<span class="hud-drone-text"> ドローン</span></button>
+      <button id="hud-people" class="wide">⛷<span class="hud-text"></span></button>
       <button id="hud-pause" class="wide" aria-label="一時停止">⏸<span class="hud-text"> 一時停止</span></button>
       <button id="hud-reset" class="wide" aria-label="視点を戻す">↺<span class="hud-text"> 戻す</span></button>
       <button id="hud-stop" class="wide">■ 終了</button>
@@ -155,9 +156,12 @@
           <button data-weather="cloudy">☁ くもり</button>
           <button data-weather="storm">🌨 吹雪</button>
         </div>
+        <div id="people" class="row" role="group" aria-label="ゲレンデを滑るほかの人">
+          <button data-people="on">⛷ 人あり</button>
+          <button data-people="off">🏔 人なし</button>
+        </div>
         <label class="row check"><input id="snow-toggle" type="checkbox"> 雪を降らせる</label>
         <label class="row check"><input id="trees-toggle" type="checkbox" checked> 木を立体で表示</label>
-        <label class="row check"><input id="skiers-toggle" type="checkbox" checked> 冬のゲレンデに人を出す</label>
       </section>
 
       <section>
@@ -246,6 +250,7 @@
 
   <script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
   <script src="src/resorts.js"></script>
+  <script src="data/lamps.js"></script>
   <script src="src/parks.js"></script>
   <script src="src/osm-query.js"></script>
   <script src="src/routes.js"></script>

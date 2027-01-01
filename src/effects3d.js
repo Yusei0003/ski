@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // 霧・日の光・画面全体の色合い (atmosphere.js で決めた時間帯と天気を、立体の画面に反映する)
 //
-//   霧     … カメラを囲む半透明の球を何重にも置く。遠い物ほど多くの球の向こうになり、かすんで見える
+//   霧     … カメラを囲む半透明の球を何重にも置く。遠い物ほど多くの球の向こうになり、かすんで見える。ナイターでは、照明のそばの霧が光る
 //   日の光 … 太陽 (夜は月) の方向に、にじんだ光を描く (山に隠れる)
 //   星     … 夜、季節の星空 (stars3d.js の明るい星と、細かい星) を、その土地から見える向きに描く
 //   色合い … 最後に画面全体へ色を掛ける (夕方は橙、くもりは灰色)
@@ -22,12 +22,14 @@ const effects3d = (() => {
         transparent: true,
         depthWrite: false,
         side: THREE.BackSide,
-        uniforms: { color: { value: new THREE.Color() }, alpha: { value: 0 }, inner: { value: (SHELLS[i - 1] ?? 0) / r }, seed: { value: i * 5.588 } },
+        uniforms: { color: { value: new THREE.Color() }, alpha: { value: 0 }, inner: { value: (SHELLS[i - 1] ?? 0) / r }, seed: { value: i * 5.588 }, eye: { value: new THREE.Vector3() }, radius: { value: 1 }, ...night3d.shared },
         // 球と地形の境目が縞に見えないよう、球の半径を画素ごとに、1つ内側の球までの間でばらつかせる
         vertexShader: `
           varying vec2 vClip;
           varying float vEye;
+          varying vec3 vDir;
           void main() {
+            vDir = position;
             mat4 m = projectionMatrix * modelViewMatrix;
             vec4 center = m * vec4(0.0, 0.0, 0.0, 1.0); // 球の中心 = カメラ
             gl_Position = m * vec4(position, 1.0);
@@ -42,12 +44,19 @@ const effects3d = (() => {
           uniform float seed;
           varying vec2 vClip;
           varying float vEye;
+          varying vec3 vDir;
+          uniform vec3 eye;
+          uniform float radius;
+          ${night3d.GLSL}
           void main() {
             float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + seed, vec2(0.06711056, 0.00583715))));
             float k = mix(max(inner, 0.02), 1.0, noise);
             float z = (vClip.x + vEye / k) / vClip.y;
             gl_FragDepth = clamp(z * 0.5 + 0.5, 0.0, 0.999995);
-            gl_FragColor = vec4(color, alpha);
+            // 照明が霧や雪に映る明るさ。地面に近いほど明るい
+            vec3 p = vDir * radius * k;
+            vec3 lit = lampAt(eye.xz + p.xz) * exp(-max(0.0, p.y - 0.25 * length(p.xz)) / 20.0);
+            gl_FragColor = vec4(color + lit * (1.0 - color) * 0.5, alpha);
           }`,
       });
       const mesh = new THREE.Mesh(sphere, material);
@@ -128,6 +137,8 @@ const effects3d = (() => {
         mesh.position.copy(eye);
         mesh.scale.setScalar(reach * r);
         mesh.material.uniforms.color.value.setRGB(...fog.color);
+        mesh.material.uniforms.eye.value.copy(eye);
+        mesh.material.uniforms.radius.value = reach * r;
         mesh.material.uniforms.alpha.value = 1 - Math.exp(-gap);
       }
       if (look.stars) {

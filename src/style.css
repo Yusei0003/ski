@@ -286,6 +286,7 @@ body.free-look #flight-hud { display: flex; }
 }
 #flight-hud button.wide { font-size: 13px; white-space: nowrap; }
 #flight-hud button:active, #flight-hud button.active { background: #ffd54f; color: #1d2733; }
+#hud-people.off { opacity: 0.6; text-decoration: line-through; }
 #flight-hud button:disabled { opacity: 0.45; background: rgba(255, 255, 255, 0.92); }
 #hud-speed { min-width: 34px; text-align: center; color: #fff; font-size: 13px; font-weight: bold; font-variant-numeric: tabular-nums; }
 
@@ -438,8 +439,8 @@ body.hide-area-labels .area-label { display: none; }
   .hud-label { display: none; }
   .hud-group { gap: 4px; }
   #flight-hud button { min-width: 38px; height: 38px; padding: 0 4px; }
-  /* 速度を入れても2段に収まるよう、一時停止と戻すは記号だけにする */
-  .hud-text { display: none; }
+  /* 速度を入れても2段に収まるよう、終了のほかは記号だけにする */
+  .hud-text, .hud-drone-text { display: none; }
   #flight-hud #hud-slower, #flight-hud #hud-faster { min-width: 34px; }
   #hud-speed { min-width: 30px; font-size: 12px; }
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-scale { display: none; }

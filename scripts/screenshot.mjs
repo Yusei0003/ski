@@ -34,8 +34,12 @@ async function shoot(s) {
   if (s.hidePanel) await page.evaluate(() => document.getElementById('panel').classList.add('collapsed'));
   await page.evaluate((s) => {
     const at = ([lng, lat]) => new maplibregl.LngLat(lng, lat);
-    if (s.eye) map.jumpTo(map.calculateCameraOptionsFromTo(at(s.eye), s.eye[2], at(s.look), s.look[2]));
-    else map.jumpTo({ center: s.center, zoom: s.zoom, pitch: s.pitch ?? 60, bearing: s.bearing ?? 0 });
+    if (s.eye) {
+      // 麓から山を見上げる向きでも撮れるようにする
+      map.setCenterClampedToGround(false);
+      map.setMaxPitch(170);
+      map.jumpTo(map.calculateCameraOptionsFromTo(at(s.eye), s.eye[2], at(s.look), s.look[2]));
+    } else map.jumpTo({ center: s.center, zoom: s.zoom, pitch: s.pitch ?? 60, bearing: s.bearing ?? 0 });
     if (s.highlight) setHighlight(current.runs.find((r) => r.name.includes(s.highlight)).coords);
   }, s);
   // タイルの読み込みを待つ (ソフトウェア描画なので遅い)

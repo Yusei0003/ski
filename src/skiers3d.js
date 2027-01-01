@@ -4,6 +4,7 @@
 // コースの線ごとに一定の間隔で人を置き、左右にターンしながら上から下へ滑らせる。下まで来た人は、また上から滑る。
 // 人の数・服・滑り方は実際の混みぐあいではなく、景色の大きさと動きを伝えるための飾り。
 //   天気と時間 … 吹雪は少なく、夜はナイターのコースだけ
+//   あり・なし … 画面のボタンで選ぶ (app.js の people)
 //   軽さ       … カメラの近くの人だけを、同じ形をまとめて描く (InstancedMesh)。コースの標高も、近づいてから読む
 // 描画は buildings.js が受け持つ。
 // ---------------------------------------------------------------------------
@@ -112,7 +113,9 @@ const skiers3d = (() => {
           vec3 n = normalize(mat3(instanceMatrix) * normal);
           vec3 base = part > 1.5 ? pants : part > 0.5 ? jacket : tint;
           vec3 light = mix(shade, lit, max(0.0, dot(n, sunDir))) * (0.86 + 0.14 * n.y);
-          vColor = base * (light + lampAt(p.xz) * (0.65 + 0.3 * n.y));
+          vec2 from = lampFrom(p.xz);
+          vec3 lampDir = normalize(vec3(from.x, 0.4, from.y));
+          vColor = base * (light + lampAt(p.xz) * (0.3 + 0.95 * max(0.0, dot(n, lampDir))));
           vShown = shown;
           mat4 m = projectionMatrix * modelViewMatrix;
           gl_Position = m * vec4(p, 1.0);
@@ -166,6 +169,26 @@ const skiers3d = (() => {
           gl_FragColor = vec4(color, 0.0);
         }`,
     });
+
+  // ナイターの影: 近くの照明の柱ごとに、柱と反対の向きへ伸ばす。滑っていくと、影が体のまわりを回る
+  const LAMPS = 2; // 1 人の影を落とす柱の数
+  const makeLampShadow = (THREE, shape) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', shape.attributes.position);
+    for (const name of ['slope', 'ray', 'dim']) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(SHADOWS * LAMPS * 3), 3));
+    const material = makeShadow(THREE);
+    material.vertexShader = material.vertexShader
+      .replace('attribute float shown;', 'attribute vec3 ray;\n        attribute vec3 dim;\n        varying vec3 vDim;')
+      .replaceAll('sunDir', 'ray')
+      .replace('uniform vec3 ray;', '')
+      .replace('varying float vShown;', '')
+      .replace('vShown = shown;', 'vDim = dim;');
+    material.fragmentShader = 'varying vec3 vDim; void main() { gl_FragColor = vec4(vDim, 0.0); }';
+    const mesh = new THREE.InstancedMesh(geometry, material, SHADOWS * LAMPS);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -0.4;
+    return mesh;
+  };
 
   // ------------------------------------------------------------------ コース
 
@@ -293,8 +316,9 @@ const skiers3d = (() => {
       shadow.instanceMatrix = mesh.instanceMatrix;
       shadow.frustumCulled = false;
       shadow.renderOrder = -0.4; // 雪面の質感 (-0.5) の後、建物 (0) の前
-      group.add(mesh, shadow);
-      return Object.assign(mesh, { shadow });
+      const lampShadow = makeLampShadow(THREE, mesh.geometry);
+      group.add(mesh, shadow, lampShadow);
+      return Object.assign(mesh, { shadow, lampShadow });
     });
     const [forward, normal, right] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
@@ -315,6 +339,33 @@ const skiers3d = (() => {
       jacket.array.set(person.jacket, n * 3);
       pants.array.set(person.pants, n * 3);
       fade.array[n] = shown;
+    }
+
+    // 近い人から順に、照明の影を並べる
+    function castLamps(mesh, look, eye, slow) {
+      const shadow = mesh.lampShadow;
+      const { slope, ray, dim } = shadow.geometry.attributes;
+      shadow.count = 0;
+      for (let n = 0; n < Math.min(mesh.count, SHADOWS) && look.night && !slow; n++) {
+        const matrix = mesh.instanceMatrix.array.subarray(n * 16, n * 16 + 16);
+        const light = night3d.sample(matrix[12], matrix[14]);
+        const level = Math.max(...light);
+        if (level < 0.08 || mesh.geometry.attributes.shown.array[n] < 0.5) continue;
+        for (const { dir, share } of night3d.strongest(matrix[12], matrix[14], LAMPS)) {
+          // その柱の光が届かないときの、雪面の明るさ
+          const left = Math.min(1, level / 0.97 - 1e-3);
+          const rest = 0.97 * (1 - Math.exp(Math.log(1 - left) * (1 - share * 0.9) ** 0.62));
+          const k = shadow.count++;
+          shadow.instanceMatrix.array.set(matrix, k * 16);
+          slope.array.set(mesh.geometry.attributes.slope.array.subarray(n * 3, n * 3 + 3), k * 3);
+          ray.array.set(dir, k * 3);
+          dim.array.set(light.map((v, c) => (v / level) * rest + look.tone[c] * (1 - rest)), k * 3);
+        }
+      }
+      shadow.visible = shadow.count > 0;
+      if (!shadow.visible) return;
+      shadow.material.uniforms.eye.value.copy(eye);
+      for (const attr of [shadow.instanceMatrix, slope, ray, dim]) attr.needsUpdate = true;
     }
 
     // eye: カメラの位置 / dt: 前の描画からの秒数 / height: 地面からカメラまでのおおよその高さ (m)。描いた人数を返す
@@ -364,6 +415,7 @@ const skiers3d = (() => {
         mesh.visible = mesh.count > 0;
         mesh.shadow.count = Math.min(counts[i], SHADOWS);
         mesh.shadow.visible = mesh.visible && look.shadow > 0 && !slow;
+        castLamps(mesh, look, eye, slow);
         if (!mesh.visible) return;
         const { jacket, pants, shown, slope } = mesh.geometry.attributes;
         for (const attr of [mesh.instanceMatrix, jacket, pants, shown, slope]) {
@@ -390,6 +442,9 @@ const skiers3d = (() => {
       for (const mesh of meshes) {
         mesh.geometry.dispose();
         mesh.dispose();
+        mesh.lampShadow.geometry.dispose();
+        mesh.lampShadow.material.dispose();
+        mesh.lampShadow.dispose();
       }
       material.dispose();
       shadowMaterial.dispose();
@@ -397,5 +452,5 @@ const skiers3d = (() => {
     return { group, update, dispose };
   }
 
-  return { create, enabled: true };
+  return { create };
 })();

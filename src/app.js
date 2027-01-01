@@ -529,6 +529,7 @@ function toFeatures(osm, guide = []) {
         lit: tags.lit || '', // withNight の印
         litHours: el.night?.hours || '',
         ...(el.night?.clip && { litClip: el.night.clip }),
+        ...(el.night?.light && { light: el.night.light }),
         description,
         winding: !!el.bed,
       },
@@ -758,7 +759,7 @@ const scenery = { season: 'winter', time: 'noon', weather: 'clear' };
 
 function applyLook(changes = {}) {
   Object.assign(scenery, changes);
-  const look = atmosphere.describe(scenery);
+  const look = atmosphere.describe({ ...scenery, floodlit: !!current?.resort.night });
   const paint = (layer, props) => Object.entries(props).forEach(([name, value]) => map.setPaintProperty(layer, name, value));
   paint('background', { 'background-color': look.ground });
   paint('photo', look.photo);
@@ -778,6 +779,7 @@ function applyLook(changes = {}) {
     });
   }
   document.querySelector('[data-weather=storm]').textContent = look.winter ? '🌨 吹雪' : '🌫 霧';
+  $('people').hidden = $('hud-people').hidden = !look.winter; // 人が滑るのは冬だけ
   snowfall.setSeason(scenery.season, scenery.weather === 'storm');
   if (typeof buildings3d !== 'undefined') buildings3d.setLook(look);
 }
@@ -1073,7 +1075,9 @@ const snowfall = (() => {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    // 夜の雪は、照明の近くでだけ白く光る
+    const light = scenery.time === 'night' ? 0.16 + 0.7 * night3d.here : 0.85;
+    ctx.fillStyle = ctx.strokeStyle = `rgba(255,255,255,${light})`;
     ctx.lineCap = 'round';
     if (storm) {
       const gust = 260 + 120 * Math.sin(time / 1700) + 60 * Math.sin(time / 610); // 風の強弱
@@ -1215,10 +1219,35 @@ $('trees-toggle').addEventListener('change', (e) => {
   trees3d.enabled = e.target.checked;
   map.triggerRepaint();
 });
-$('skiers-toggle').addEventListener('change', (e) => {
-  skiers3d.enabled = e.target.checked;
+// 冬のゲレンデを滑るほかの人。パネルと、滑走中・乗車中の画面下のどちらからでも選べる。選んだほうを次回も使う
+const PEOPLE = 'ski:people';
+let people = true; // buildings.js が描くときに見る
+function setPeople(on) {
+  people = on;
+  document.querySelectorAll('[data-people]').forEach((b) => {
+    const active = (b.dataset.people === 'on') === on;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+  const hud = $('hud-people');
+  hud.classList.toggle('off', !on);
+  hud.lastChild.textContent = on ? ' 人あり' : ' 人なし';
+  hud.setAttribute('aria-label', on ? 'ほかの人を消す' : 'ほかの人を出す');
   map.triggerRepaint();
-});
+}
+function choosePeople(on) {
+  setPeople(on);
+  try {
+    localStorage.setItem(PEOPLE, on ? 'on' : 'off');
+  } catch {}
+}
+document.querySelectorAll('[data-people]').forEach((b) => b.addEventListener('click', () => choosePeople(b.dataset.people === 'on')));
+$('hud-people').addEventListener('click', () => choosePeople(!people));
+try {
+  setPeople(localStorage.getItem(PEOPLE) !== 'off');
+} catch {
+  setPeople(true);
+}
 
 // エリアの一覧は地方ごとにまとめ、北から並べる。長いので、エリアを選んだら畳む
 $('resort-picker').open = !firstResort();
@@ -1361,6 +1390,7 @@ async function selectResort(resort) {
   areas.sort((a, b) => (a.name === 'その他') - (b.name === 'その他') || b.labelAt[1] - a.labelAt[1]);
   // routes: null は計算中。標高を読んでから loadRoutes で入れる
   current = { resort, features, runs, lifts, bounds, areas, area: null, network: null, routes: null };
+  if (scenery.time === 'night') applyLook(); // 夜の暗さは、ナイターのあるスキー場かどうかで変わる
 
   map.getSource('ski').setData({ type: 'FeatureCollection', features });
   map.fitBounds(bounds, { padding: 60, pitch: 60, bearing: map.getBearing(), duration: 2500 });
