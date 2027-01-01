@@ -291,10 +291,10 @@ async function makeCompareImage() {
   try {
     const showLines = $('cmp-lines').checked;
     if (!showLines) for (const id of SKI_LINE_LAYERS) map.setLayoutProperty(id, 'visibility', 'none');
-    map.setPixelRatio(window.devicePixelRatio || 1); // 画像は、画面の細かさいっぱいで作る
+    speed.finest = true; // 画像は、画面の細かさいっぱいで作る
+    await new Promise((resolve) => setTimeout(resolve, 50));
     await waitForIdle(8000);
     const shot = await loadImage(await captureMap());
-    map.setPixelRatio(speed.ratio);
     if (!showLines) for (const id of SKI_LINE_LAYERS) map.setLayoutProperty(id, 'visibility', 'visible');
 
     const square = document.querySelector('input[name="cmp-layout"]:checked').value === 'square';
@@ -353,6 +353,7 @@ async function makeCompareImage() {
     console.error(e);
     alert('画像を作れませんでした。地図の読み込みが終わってからもう一度お試しください。');
   } finally {
+    speed.finest = false;
     $('cmp-make').disabled = false;
     $('cmp-make').textContent = '比較画像を作る';
   }

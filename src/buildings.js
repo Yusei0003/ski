@@ -44,6 +44,7 @@ const buildings3d = (() => {
   let skiers = null; // skiers3d.create の結果
   let carriers = null; // carriers3d.create の結果
   let ride = null; // 乗車中のリフト { key, x, z, inside }
+  let loadedAt = 0; // エリアを開いた時刻
   let lastRender = 0;
   let token = 0;
 
@@ -712,6 +713,12 @@ const buildings3d = (() => {
     ambient.intensity = look.ambient.power;
   }
 
+  let startNight = null; // 夜の明かりを用意する処理。まだ夜を選んでいないときだけ入っている
+  function prepareNight() {
+    startNight?.();
+    startNight = null;
+  }
+
   // 夜の明かり。plan: night3d.prepare の結果 (明かりが無いエリアは null)
   function setNight(plan) {
     if (nightLights) {
@@ -787,7 +794,7 @@ const buildings3d = (() => {
       camera.projectionMatrix = vp.multiply(model).scale(new THREE.Vector3(1, rise, 1));
       const exag = map.getTerrain()?.exaggeration ?? 1;
       for (const m of peakMeshes) landmarks3d.update(THREE, m, camera.projectionMatrix, exag);
-      if (tour) speed.watch();
+      speed.watch(!!tour || (map.isMoving() && now - loadedAt > 10000)); // エリアを開いた直後は、読み込みで遅いので見ない
       const slow = speed.low; // 動きが重い端末では、雪面と木の影を省く
       if (forest) {
         forest.group.visible = trees3d.enabled;
@@ -903,6 +910,8 @@ const buildings3d = (() => {
     parkData = null;
     peakData = null;
     ride = null;
+    startNight = null;
+    loadedAt = performance.now();
     if (scene) {
       setForest(null);
       setSnowSurface(null);
@@ -954,10 +963,14 @@ const buildings3d = (() => {
       const plan = await night3d.prepare(resort, features, buildings, makeProjector(resort.center), elevations, trees);
       if (my === token) setNight(plan);
     };
-    const nightFailed = (e) => console.warn('夜の明かりを準備できませんでした', e);
+    // 照明の光は計算が多いので、夜を選んだときに初めて用意する
+    const nightLater = (buildings) => {
+      startNight = () => showNight(buildings).catch((e) => console.warn('夜の明かりを準備できませんでした', e));
+      if (look.night) prepareNight();
+    };
     if (!data?.elements?.length) {
       showForest([]).catch(forestFailed);
-      showNight([]).catch(nightFailed);
+      nightLater([]);
       return;
     }
     const lifts = (osm?.elements || [])
@@ -970,7 +983,7 @@ const buildings3d = (() => {
     state = { resort, parsed, ground: null };
     setPois([...parsed.pois, ...park3d.poisOf(resort)]);
     showForest(parsed.buildings).catch(forestFailed);
-    showNight(parsed.buildings).catch(nightFailed);
+    nightLater(parsed.buildings);
     const ground = await groundOf(parsed.buildings);
     if (my !== token) return;
     state.ground = ground;
@@ -993,6 +1006,7 @@ const buildings3d = (() => {
       const rebuildAll = next.season !== look.season;
       look = next;
       applyLight();
+      if (look.night) prepareNight();
       if (rebuildAll) {
         rebuild();
         updatePois();

@@ -785,16 +785,6 @@ function applyLook(changes = {}) {
 }
 
 const MAX_PITCH = 85;
-// 地図は、山の向こうの文字を隠すために、毎回もう一度地形を描いて奥行きを調べる。
-// 滑走中・乗車中に文字を消している間は要らないので省く (MapLibre 5.24 の内部の処理。形が変わっていたら何もしない)
-function skipLabelDepth() {
-  const { painter } = map;
-  const draw = painter?.maybeDrawDepth;
-  if (!draw) return;
-  painter.maybeDrawDepth = function (exact) {
-    if (exact || !uiHidden || tour?.kind !== 'path') draw.call(this, exact);
-  };
-}
 const map = new maplibregl.Map({
   pixelRatio: Math.min(window.devicePixelRatio || 1, 2), // speed.js が、重いときはさらに下げる
   attributionControl: false, // 下で追加 (スマホでは小さく畳んだ表示にする)
@@ -1020,7 +1010,6 @@ map.addControl(
 const foldAttribution = () =>
   document.querySelectorAll('.maplibregl-ctrl-attrib.maplibregl-compact-show').forEach((el) => el.classList.remove('maplibregl-compact-show'));
 map.once('load', foldAttribution);
-map.once('load', skipLabelDepth);
 map.once('idle', foldAttribution);
 
 // MapLibre は移動アニメーション (flyTo / fitBounds など) の間「画面中心の地面の高さ」の更新を止めていて、
@@ -1191,7 +1180,8 @@ function showFetchError(message, retry) {
   $('runs').innerHTML = '<li class="empty">データを取得できませんでした</li>';
 }
 
-$('toggle-panel').addEventListener('click', () => $('panel').classList.toggle('collapsed'));
+// ▾ は小さいので、見出しのどこを押しても開け閉めできるようにする
+$('panel').querySelector('header').addEventListener('click', () => $('panel').classList.toggle('collapsed'));
 
 // 速度はパネルのスライダーと、フライト中の画面下の －/＋ ボタンのどちらからでも変えられる
 function updateSpeedLabel() {
@@ -2097,13 +2087,15 @@ const SKI_LINE_LAYERS = ['run-areas', 'runs-casing', 'runs', 'lifts', 'lifts-das
 let uiHidden = false;
 let uiHintTimer = 0;
 let uiHints = 0;
+let shownAgainAt = -Infinity; // 消した表示を、自分で戻した時刻
 function setUiHidden(on) {
+  if (uiHidden && !on) shownAgainAt = performance.now();
   uiHidden = on;
   document.body.classList.toggle('ui-hidden', on);
   for (const id of SKI_LINE_LAYERS) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'none' : 'visible');
   }
-  // 戻し方の案内は、何度も出ると邪魔なので最初の 2 回だけ
+  // 戻し方の案内は、何度も出ると邪魔なので最初の 2 回だけ。スマホでは、戻すボタン (#show-ui) をずっと出しておく
   const touch = window.matchMedia('(pointer: coarse)').matches;
   $('ui-hint').textContent = !on || uiHints >= 2 ? '' : touch ? '画面をタップすると、表示が戻ります' : '画面をクリックするか H キーで、表示が戻ります';
   clearTimeout(uiHintTimer);
@@ -2114,7 +2106,9 @@ function setUiHidden(on) {
 }
 
 // 滑走中・乗車中は、しばらく触らなければ自動で消す。一時停止中や、説明・パネルを開いて読んでいる間は消さない
+// 自分で戻したあとは、ボタンを探して押せるよう長めに待つ
 const AUTO_HIDE_MS = 4000;
+const AUTO_HIDE_AGAIN_MS = 10000;
 let autoHideTimer = 0;
 const touching = new Set(); // 押している指・マウス
 function armAutoHide() {
@@ -2124,9 +2118,12 @@ function armAutoHide() {
     const reading = !$('info').classList.contains('minimized') || (isCompactScreen() && !$('panel').classList.contains('collapsed'));
     if (tour?.paused || touching.size || reading) armAutoHide();
     else setUiHidden(true);
-  }, AUTO_HIDE_MS);
+  }, performance.now() - shownAgainAt < AUTO_HIDE_AGAIN_MS ? AUTO_HIDE_AGAIN_MS : AUTO_HIDE_MS);
 }
-window.addEventListener('pointerdown', (e) => touching.add(e.pointerId), true);
+window.addEventListener('pointerdown', (e) => {
+  if (e.isPrimary) touching.clear(); // 指を離した知らせが届かなかったものを忘れる
+  touching.add(e.pointerId);
+}, true);
 for (const type of ['pointerup', 'pointercancel']) {
   window.addEventListener(type, (e) => {
     touching.delete(e.pointerId);
@@ -2137,20 +2134,34 @@ $('autohide-toggle').addEventListener('change', armAutoHide);
 
 for (const id of ['hide-ui', 'hide-ui-map']) $(id).addEventListener('click', () => setUiHidden(true));
 
+// 消している間は、画面のどこをタップしても表示を戻す。なぞって見回したとき (指が動いたとき) は戻さない。
+// スマホでは、指がわずかに動いただけで click が届かないことがあるので、指を離したことを直接見る
 {
-  // 消している間のタップは、コースを選ばずに表示を戻す。なぞって見回したとき (指が動いたとき) は戻さない
-  const container = map.getCanvasContainer();
-  let down = null;
-  container.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }), true);
-  container.addEventListener(
-    'click',
-    (e) => {
-      if (!uiHidden) return;
-      e.stopImmediatePropagation();
-      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) setUiHidden(false);
-    },
-    true,
-  );
+  const isCredit = (e) => e.target.closest?.('.maplibregl-ctrl-attrib'); // 地図の出典は、消している間も押せる
+  let down = null; // 押し始めた所。2 本指のときは null
+  let dragged = false;
+  let restored = false; // 今のタップで表示を戻した
+  window.addEventListener('pointerdown', (e) => {
+    down = uiHidden && e.isPrimary && !isCredit(e) ? { x: e.clientX, y: e.clientY } : null;
+    dragged = restored = false;
+  }, true);
+  window.addEventListener('pointerup', (e) => {
+    if (!down || !uiHidden) return;
+    dragged = Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 16;
+    down = null;
+    if (dragged) return;
+    setUiHidden(false);
+    restored = true;
+  }, true);
+  window.addEventListener('click', (e) => {
+    // 表示を戻したタップの click は、あとから届く。指の下に出てきたボタンや、地図のコースを押さないようにする
+    const late = restored && e.detail > 0;
+    restored = false;
+    if (!late && (!uiHidden || isCredit(e))) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (uiHidden && !dragged) setUiHidden(false);
+  }, true);
 }
 window.addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea')) return;

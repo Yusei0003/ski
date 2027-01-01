@@ -44,6 +44,7 @@ html, body {
 }
 
 #panel header {
+  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -255,10 +256,9 @@ body:is(.free-look, .compare-view) #map :is(.maplibregl-canvas-container, .mapli
   transform: translateX(-50%);
   gap: 10px;
   padding: 8px 10px;
-  background: rgba(20, 30, 45, 0.72);
+  background: rgba(20, 30, 45, 0.78); /* 後ろをぼかすと、動く地図の上では重い */
   border-radius: 12px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(4px);
   width: max-content; /* left: 50% だと画面の半分の幅で折り返してしまうため */
   max-width: calc(100% - 24px);
   flex-wrap: wrap;
@@ -566,3 +566,24 @@ body.ui-hidden :is(#panel, #info, #compare, #flight-hud, .area-label, .poi-marke
   pointer-events: none;
 }
 #ui-hint:empty { display: none; }
+/* 消した表示を戻すボタン。スマホではいつも出しておく (消すボタンと同じ右上) */
+#show-ui { display: none; }
+@media (pointer: coarse) {
+  body.ui-hidden #show-ui {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    position: absolute;
+    top: max(10px, calc(env(safe-area-inset-top) + 4px));
+    right: max(10px, calc(env(safe-area-inset-right) + 4px));
+    z-index: 6;
+    height: 40px;
+    padding: 0 12px 0 10px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 20px;
+    background: rgba(20, 30, 45, 0.5);
+    color: #fff;
+    font: bold 13px system-ui, -apple-system, "Hiragino Sans", sans-serif;
+    touch-action: manipulation;
+  }
+}
