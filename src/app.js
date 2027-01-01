@@ -1158,7 +1158,9 @@ function firstResort() {
   try {
     last = localStorage.getItem(LAST_RESORT);
   } catch {}
-  const id = new URLSearchParams(location.search).get('resort') || last;
+  const asked = new URLSearchParams(location.search).get('resort');
+  // iPhone のアプリ (ホーム画面のアイコン) は、追加したときの URL で毎回開くことがあるので、前回のエリアを優先する
+  const id = (navigator.standalone && last) || asked || last;
   return RESORTS.find((r) => r.id === id);
 }
 
