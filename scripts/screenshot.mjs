@@ -1,11 +1,11 @@
 // 本物の地図タイルでアプリの画面を撮影する (GitHub Actions の「画面の撮影」から実行)。
 //   node scripts/screenshot.mjs <URL> <出力フォルダ> <撮影内容 JSON>
 // 撮影内容: [{ "name": "appi-base", "resort": "appi", "center": [経度, 緯度], "zoom": 16, "pitch": 60, "bearing": 0,
-//              "season": "winter", "time": "morning|noon|evening", "weather": "clear|cloudy|storm", "width": 1280, "height": 800 }]
+//              "season": "winter", "time": "morning|noon|evening|night", "weather": "clear|cloudy|storm", "width": 1280, "height": 800 }]
 //   "eye" / "look": [経度, 緯度, 高さ] … center などの代わりに、カメラの位置と見る点を指定 (高さは起伏の強調込みの標高 m)
 //   "highlight": "ヤマバト" … その名前のコースを水色で目立たせる
 //   "lifts" / "peaks" / "trees": true … リフト / 有名な山 / (滑走中・乗車中の) 木の立体表示を待つ, "ride": "ビスタ" / "run": "ハヤブサ" … その名前のリフトに乗車中 / コースを滑走中 / "route": "やさしめ" (+ "area": "八方") … 頂上から麓までを滑走中の画面 (camera: pov・chase など。無ければアプリの既定, wait: 乗ってからの秒数, at: 秒数の代わりに、全長の何 % まで進んだ所か, yaw / tilt: at と一緒に使う、見回す向き)
-//   "clean": true … ボタンや説明を隠す, "park": true … スノーパークのアイテムを待つ
+//   "clean": true … ボタンや説明を隠す, "bare": true … アプリの「表示を消す」(名前と線も消える), "park": true … スノーパークのアイテムを待つ
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 
@@ -29,13 +29,17 @@ async function shoot(s) {
   if (s.park) await page.waitForFunction(() => buildings3d.parkReady, null, { timeout: 120000 });
   if (s.peaks) await page.waitForFunction(() => buildings3d.peaksReady, null, { timeout: 120000 });
   await page.evaluate(() => { document.getElementById('autohide-toggle').checked = false; }); // 撮影では表示を残す
-  await page.evaluate(() => { trees3d.autoReach = false; }); // ソフトウェア描画は遅いので、木の範囲を自動で狭めさせない
+  await page.evaluate(() => { speed.auto = false; }); // ソフトウェア描画は遅いので、木の範囲を自動で狭めさせない
   for (const key of ['season', 'time', 'weather']) if (s[key]) await page.$eval(`[data-${key}=${s[key]}]`, (b) => b.click());
   if (s.hidePanel) await page.evaluate(() => document.getElementById('panel').classList.add('collapsed'));
   await page.evaluate((s) => {
     const at = ([lng, lat]) => new maplibregl.LngLat(lng, lat);
-    if (s.eye) map.jumpTo(map.calculateCameraOptionsFromTo(at(s.eye), s.eye[2], at(s.look), s.look[2]));
-    else map.jumpTo({ center: s.center, zoom: s.zoom, pitch: s.pitch ?? 60, bearing: s.bearing ?? 0 });
+    if (s.eye) {
+      // 麓から山を見上げる向きでも撮れるようにする
+      map.setCenterClampedToGround(false);
+      map.setMaxPitch(170);
+      map.jumpTo(map.calculateCameraOptionsFromTo(at(s.eye), s.eye[2], at(s.look), s.look[2]));
+    } else map.jumpTo({ center: s.center, zoom: s.zoom, pitch: s.pitch ?? 60, bearing: s.bearing ?? 0 });
     if (s.highlight) setHighlight(current.runs.find((r) => r.name.includes(s.highlight)).coords);
   }, s);
   // タイルの読み込みを待つ (ソフトウェア描画なので遅い)
@@ -86,6 +90,10 @@ async function shoot(s) {
   // 滑走中は一時停止していても描き続けるので、止めてから撮る (描画が遅いと、画面の保存が時間切れになる)
   await page.evaluate(() => { if (tour) tour.token = null; });
   await idle(page, 60000);
+  if (s.bare) {
+    await page.evaluate(() => { setUiHidden(true); document.getElementById('ui-hint').textContent = ''; });
+    await idle(page, 60000);
+  }
   if (s.clean) await page.addStyleTag({ content: '#panel, #info, #flight-hud, .maplibregl-ctrl-top-right { display: none !important; }' });
   await page.screenshot({ path: `${outDir}/${s.name}.png`, timeout: 120000 });
   await page.close();

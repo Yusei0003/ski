@@ -16,7 +16,6 @@ const DEM_ZOOM = 14;
 const BURY = 15; // 地形の細かい凸凹で建物が浮かないよう、壁を地面の下まで伸ばす (m)
 const EAVE = 0.5; // 傾斜屋根の軒の出 (m)
 const POI_MIN_ZOOM = 14.5;
-const SLOW_REACH = 600; // 木を描く範囲がこれより狭まったら、動きが重い端末とみなす (m)
 const LIFT_MIN_ZOOM = 13;
 
 const buildings3d = (() => {
@@ -41,8 +40,11 @@ const buildings3d = (() => {
   let ambient = null;
   let effects = null; // effects3d.create の結果
   let snowSurface = null; // snow3d.create の結果
+  let nightLights = null; // night3d.create の結果
+  let skiers = null; // skiers3d.create の結果
   let carriers = null; // carriers3d.create の結果
   let ride = null; // 乗車中のリフト { key, x, z, inside }
+  let loadedAt = 0; // エリアを開いた時刻
   let lastRender = 0;
   let token = 0;
 
@@ -625,8 +627,8 @@ const buildings3d = (() => {
     wallTexture ||= windowTexture();
     const group = new THREE.Group();
     group.add(
-      new THREE.Mesh(toGeometry(walls), new THREE.MeshLambertMaterial({ vertexColors: true, map: wallTexture, side: THREE.DoubleSide })),
-      new THREE.Mesh(toGeometry(roofs), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })),
+      new THREE.Mesh(toGeometry(walls), night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, map: wallTexture, side: THREE.DoubleSide }), { windows: true })),
+      new THREE.Mesh(toGeometry(roofs), night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))),
     );
     mesh = group;
     scene.add(mesh);
@@ -636,7 +638,7 @@ const buildings3d = (() => {
   let peakKey = null; // 作ってある山の [データ, 見た目]。起伏の強調は描くときに渡すので、作り直さない
   function rebuildPeaks() {
     // 光の向きが変わるときだけ描き直す
-    const light = [look.season, look.sun.low && look.time, look.haze].join();
+    const light = [look.season, (look.sun.low || look.night) && look.time, look.haze].join();
     if (peakKey?.[0] === peakData && peakKey?.[1] === light) return;
     peakKey = [peakData, light];
     for (const m of peakMeshes) {
@@ -693,6 +695,15 @@ const buildings3d = (() => {
     if (snowSurface) scene.add(snowSurface.mesh);
   }
 
+  function setSkiers(next) {
+    if (skiers) {
+      scene.remove(skiers.group);
+      skiers.dispose();
+    }
+    skiers = next;
+    if (skiers) scene.add(skiers.group);
+  }
+
   function applyLight() {
     if (!sun) return;
     sun.position.set(...look.sun.dir);
@@ -700,6 +711,24 @@ const buildings3d = (() => {
     sun.intensity = look.sun.power;
     ambient.color.set(look.ambient.sky);
     ambient.intensity = look.ambient.power;
+  }
+
+  let startNight = null; // 夜の明かりを用意する処理。まだ夜を選んでいないときだけ入っている
+  function prepareNight() {
+    startNight?.();
+    startNight = null;
+  }
+
+  // 夜の明かり。plan: night3d.prepare の結果 (明かりが無いエリアは null)
+  function setNight(plan) {
+    if (nightLights) {
+      scene.remove(nightLights.group);
+      nightLights.dispose();
+    }
+    nightLights = night3d.create(THREE, plan);
+    scene.add(nightLights.group);
+    if (look.night) rebuildPark(); // 照らされたパークの色を付け直す
+    map.triggerRepaint();
   }
 
   function setForest(next) {
@@ -724,6 +753,7 @@ const buildings3d = (() => {
       sun = new THREE.DirectionalLight(0xffffff, 1);
       ambient = new THREE.HemisphereLight(0xffffff, 0x8a8f96, 1);
       applyLight();
+      night3d.setup(THREE);
       effects = effects3d.create(THREE);
       scene.add(sun, ambient, effects.group);
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
@@ -764,8 +794,8 @@ const buildings3d = (() => {
       camera.projectionMatrix = vp.multiply(model).scale(new THREE.Vector3(1, rise, 1));
       const exag = map.getTerrain()?.exaggeration ?? 1;
       for (const m of peakMeshes) landmarks3d.update(THREE, m, camera.projectionMatrix, exag);
-      if (tour) trees3d.watchSpeed();
-      const slow = trees3d.reach < SLOW_REACH; // 動きが重い端末では、雪面と木の影を省く
+      speed.watch(!!tour || (map.isMoving() && now - loadedAt > 10000)); // エリアを開いた直後は、読み込みで遅いので見ない
+      const slow = speed.low; // 動きが重い端末では、雪面と木の影を省く
       if (forest) {
         forest.group.visible = trees3d.enabled;
         if (trees3d.enabled) {
@@ -773,13 +803,20 @@ const buildings3d = (() => {
         }
       }
       snowSurface?.update({ look, eye, exag, height, wanted: !slow });
+      let moving = 0; // 動いているものの数
       if (carriers) {
         carriers.group.visible = zoom > LIFT_MIN_ZOOM;
-        const moving = carriers.group.visible && carriers.update(eye, dt, ride) > 0;
-        // いすが見えている間は、地図を動かしていなくても描き続ける (端末で動きを減らす設定にしていれば止めておく)
-        if (moving && !tour && !reduceMotion.matches) animate();
+        if (carriers.group.visible) moving += carriers.update(eye, dt, ride);
       }
-      effects.update({ look, eye, focus: map.transform.cameraToCenterDistance / (512 * 2 ** zoom * meter), aspect: clientWidth / clientHeight });
+      if (skiers) {
+        if (people) moving += skiers.update({ look, eye, exag, height, dt, slow });
+        else skiers.group.visible = false;
+      }
+      // いすや人が見えている間は、地図を動かしていなくても描き続ける (端末で動きを減らす設定にしていれば止めておく)
+      if (moving && !tour && !reduceMotion.matches) animate();
+      const pixelsHigh = map.getCanvas().height;
+      nightLights?.update({ look, eye, exag, focal: pixelsHigh / 2 / Math.tan((map.transform.fov * Math.PI) / 360) });
+      effects.update({ look, eye, lat: origin[1], ratio: pixelsHigh / clientHeight, focus: map.transform.cameraToCenterDistance / (512 * 2 ** zoom * meter), aspect: clientWidth / clientHeight });
       renderer.resetState();
       renderer.render(scene, camera);
     },
@@ -826,9 +863,9 @@ const buildings3d = (() => {
     const zoom = map.getZoom();
     const show = zoom >= POI_MIN_ZOOM && pois.length > 0;
     document.body.classList.toggle('show-pois', show);
-    if (document.body.classList.contains('hide-area-labels')) return; // フライト中などは隠れている
     const keep = new Set();
-    if (show) {
+    // フライト中などは出さない (隠すだけだと、札が地図の奥行きを読み続けて重い)
+    if (show && !document.body.classList.contains('hide-area-labels')) {
       const { clientWidth: w, clientHeight: h } = map.getContainer();
       const c = map.getCenter();
       const reach = 3000 * 2 ** (15 - zoom);
@@ -873,9 +910,13 @@ const buildings3d = (() => {
     parkData = null;
     peakData = null;
     ride = null;
+    startNight = null;
+    loadedAt = performance.now();
     if (scene) {
       setForest(null);
       setSnowSurface(null);
+      setNight(null);
+      setSkiers(null);
     }
     rebuild();
     let data;
@@ -890,7 +931,8 @@ const buildings3d = (() => {
     origin = resort.center;
     shownResort = resort;
     ensureLayer();
-    setSnowSurface(snow3d.create(THREE, toFeatures(osm || { elements: [] }), makeProjector(origin), origin, elevationsAt));
+    const features = toFeatures(osm || { elements: [] });
+    for (const [set, { create }] of [[setSnowSurface, snow3d], [setSkiers, skiers3d]]) set(create(THREE, features, makeProjector(origin), origin, elevationsAt));
     lifts3d.prepare(osm?.elements || [], elevations).then((prepared) => {
       if (my !== token) return;
       liftData = prepared;
@@ -909,13 +951,26 @@ const buildings3d = (() => {
       rebuildPeaks();
       map.triggerRepaint();
     });
+    let woods = null; // 木のデータ。夜の照明の影にも使う
     const showForest = async (buildings) => {
-      const prepared = await trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort)], buildings);
+      woods = trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort)], buildings);
+      const prepared = await woods;
       if (prepared && my === token) setForest(trees3d.create(THREE, prepared, origin, elevationsAt, resort.juhyo));
     };
     const forestFailed = (e) => console.warn('木を表示できませんでした', e);
+    const showNight = async (buildings) => {
+      const trees = await woods.catch(() => null);
+      const plan = await night3d.prepare(resort, features, buildings, makeProjector(resort.center), elevations, trees);
+      if (my === token) setNight(plan);
+    };
+    // 照明の光は計算が多いので、夜を選んだときに初めて用意する
+    const nightLater = (buildings) => {
+      startNight = () => showNight(buildings).catch((e) => console.warn('夜の明かりを準備できませんでした', e));
+      if (look.night) prepareNight();
+    };
     if (!data?.elements?.length) {
       showForest([]).catch(forestFailed);
+      nightLater([]);
       return;
     }
     const lifts = (osm?.elements || [])
@@ -928,6 +983,7 @@ const buildings3d = (() => {
     state = { resort, parsed, ground: null };
     setPois([...parsed.pois, ...park3d.poisOf(resort)]);
     showForest(parsed.buildings).catch(forestFailed);
+    nightLater(parsed.buildings);
     const ground = await groundOf(parsed.buildings);
     if (my !== token) return;
     state.ground = ground;
@@ -938,6 +994,7 @@ const buildings3d = (() => {
 
   return {
     load,
+    updatePois,
     elevations, // [経度, 緯度] の並び → 標高 (m) の並び。頂上から麓までの道のり探しでも使う
     // 地形の誇張を変えたとき (スライダーを動かしている間は作り直さない)
     refresh() {
@@ -949,6 +1006,7 @@ const buildings3d = (() => {
       const rebuildAll = next.season !== look.season;
       look = next;
       applyLight();
+      if (look.night) prepareNight();
       if (rebuildAll) {
         rebuild();
         updatePois();

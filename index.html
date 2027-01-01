@@ -4,6 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>3D空中飛行アプリ</title>
+  <!-- スマホのホーム画面に置くと、アイコンから全画面で開く -->
+  <link rel="manifest" href="src/app.webmanifest">
+  <link rel="icon" href="src/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="src/icons/icon-180.png">
+  <meta name="theme-color" content="#1565c0">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="3D空中飛行">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
   <link rel="stylesheet" href="src/style.css">
 </head>
@@ -106,6 +115,7 @@
     </div>
     <div class="hud-group">
       <button id="hud-drone" class="wide" aria-pressed="false" aria-label="ドローン視点">🚁<span class="hud-drone-text"> ドローン</span></button>
+      <button id="hud-people" class="wide">⛷<span class="hud-text"></span></button>
       <button id="hud-pause" class="wide" aria-label="一時停止">⏸<span class="hud-text"> 一時停止</span></button>
       <button id="hud-reset" class="wide" aria-label="視点を戻す">↺<span class="hud-text"> 戻す</span></button>
       <button id="hud-stop" class="wide">■ 終了</button>
@@ -114,6 +124,7 @@
 
   <!-- 画面の表示を消したときに、戻し方を少しの間だけ出す -->
   <p id="ui-hint" role="status"></p>
+  <button id="show-ui" type="button" aria-label="消した表示を戻す"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg>表示</button>
 
   <aside id="panel">
     <header>
@@ -145,6 +156,12 @@
         </details>
       </section>
 
+      <!-- スマホのブラウザで開いているときだけ出す (app.js) -->
+      <section id="install" hidden>
+        <button id="install-button" class="wide-btn" aria-expanded="false">📱 アプリとして入れる(無料・全エリア入り)</button>
+        <ol id="install-steps" hidden></ol>
+      </section>
+
       <section id="areas-section" hidden>
         <h2>スキー場で絞り込み <small>地図上の名前をクリックしても選べます</small></h2>
         <div id="areas" class="chips"></div>
@@ -160,11 +177,16 @@
           <button data-time="morning">🌅 朝</button>
           <button data-time="noon">☀ 昼</button>
           <button data-time="evening">🌇 夕方</button>
+          <button data-time="night">🌙 夜</button>
         </div>
         <div class="row" role="group" aria-label="天気">
           <button data-weather="clear">☀ 快晴</button>
           <button data-weather="cloudy">☁ くもり</button>
           <button data-weather="storm">🌨 吹雪</button>
+        </div>
+        <div id="people" class="row" role="group" aria-label="ゲレンデを滑るほかの人">
+          <button data-people="on">⛷ 人あり</button>
+          <button data-people="off">🏔 人なし</button>
         </div>
         <label class="row check"><input id="snow-toggle" type="checkbox"> 雪を降らせる</label>
         <label class="row check"><input id="trees-toggle" type="checkbox" checked> 木を立体で表示</label>

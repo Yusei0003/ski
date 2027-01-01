@@ -80,6 +80,7 @@ const snow3d = (() => {
       blendSrcAlpha: THREE.ZeroFactor,
       blendDstAlpha: THREE.OneFactor,
       uniforms: {
+        ...night3d.shared,
         exag: { value: 1 },
         eye: { value: new THREE.Vector3() },
         sun: { value: new THREE.Vector2() },
@@ -111,6 +112,7 @@ const snow3d = (() => {
         uniform float sparkle;
         varying vec3 vPos;
         varying vec2 vPiste;
+        ${night3d.GLSL}
         float hash(vec2 p) {
           vec3 q = fract(vec3(p.xyx) * 0.1031);
           q += dot(q, q.yzx + 33.33);
@@ -140,8 +142,12 @@ const snow3d = (() => {
           slope += noise(g / 9.0).yz * 0.55;
           slope += noise(g / 3.1 + 17.0).yz * 0.4 * (1.0 - smoothstep(0.4, 1.5, footprint));
           slope += noise(g / 0.9 + 41.0).yz * 0.22 * (1.0 - smoothstep(0.12, 0.45, footprint));
-          float wave = dot(slope, sun);
-          float dark = 0.035 + max(0.0, wave) * 0.2 * relief * (1.0 - 0.75 * groomed);
+          // ナイターでは、低い所から横に照らされるので、凹凸がくっきり浮かぶ
+          vec3 lamp = lampAt(g);
+          float lit = max(lamp.r, max(lamp.g, lamp.b));
+          vec2 from = lampFrom(g);
+          float wave = mix(dot(slope, sun), dot(slope, from) * 1.7, lit);
+          float dark = 0.035 + max(0.0, wave) * 0.2 * relief * (1.0 - 0.75 * groomed * (1.0 - 0.5 * lit));
 
           // 圧雪: 細かい筋、圧雪車の幅ごとの継ぎ目と明るさの違い
           float fs = fwidth(s);
@@ -161,7 +167,7 @@ const snow3d = (() => {
           float h = hash(id);
           vec3 view = normalize(eye - vPos);
           float glint = step(0.994, h) * pow(0.5 + 0.5 * sin(h * 9000.0 + dot(view, vec3(61.0, 37.0, 83.0))), 6.0);
-          float bright = glint * sparkle * (1.0 - smoothstep(25.0, 60.0, dist));
+          float bright = glint * min(1.0, sparkle * (1.0 + 4.0 * lit)) * (1.0 - smoothstep(25.0, 60.0, dist));
 
           float a = clamp(dark, 0.0, 0.45) * fade * (1.0 - bright);
           gl_FragColor = vec4(shade * a + vec3(bright * fade), a + bright * fade);

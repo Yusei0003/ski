@@ -371,7 +371,7 @@ const lifts3d = (() => {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(solid.nor, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(solid.col, 3));
     const lines = [linesToMesh(THREE, poles, '#5d666e'), linesToMesh(THREE, wires, '#14171b')];
-    group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })), ...lines);
+    group.add(new THREE.Mesh(geo, night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))), ...lines);
     return { group, lines, profiles };
   }
 

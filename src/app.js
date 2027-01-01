@@ -293,7 +293,18 @@ function withCorrections(id, osm) {
     const merged = Object.entries({ ...tags, ...renewed }).filter(([, value]) => value !== null);
     elements.push({ ...el, tags: Object.fromEntries(merged) });
   }
-  return { ...osm, elements: withCourseFixes(id, withSplits(resort, elements)) };
+  return { ...osm, elements: withNight(resort, withCourseFixes(id, withSplits(resort, elements))) };
+}
+
+// ナイターのコースに印を付ける。OSM の lit は古いことがあるので使わず、resorts.js の night に書いたものだけにする
+function withNight({ night = [] }, elements) {
+  return elements.map((el) => {
+    if (!el.tags?.['piste:type']) return el;
+    const has = (list = []) => list.includes(el.id) || list.includes(osmName(el.tags));
+    const plan = night.find((n) => has(n.runs) || has(n.guess));
+    const tags = { ...el.tags, lit: plan ? (has(plan.runs) ? 'yes' : 'guess') : '', 'piste:lit': '' };
+    return { ...el, tags, ...(plan && { night: plan }) };
+  });
 }
 
 const courseFixesOf = (id) => window.RESORTS.find((r) => r.id === id)?.courseFixes || {};
@@ -310,15 +321,20 @@ function junctionOf(a, b) {
 // OSM で 1 本になっているコースを、公式のコースの境目で分ける (resorts.js の splits)。at に一番近い点から先を、別の名前にする
 function withSplits({ splits = {} }, elements) {
   return elements.flatMap((el) => {
-    const split = splits[el.id];
-    if (!split) return [el];
-    const gaps = el.geometry.map((p) => distance([p.lon, p.lat], split.at));
-    const i = gaps.indexOf(Math.min(...gaps));
-    if (i === 0 || i === gaps.length - 1) return [el];
-    return [
-      { ...el, geometry: el.geometry.slice(0, i + 1) },
-      { ...el, id: -el.id, tags: { ...el.tags, name: split.name, 'name:ja': split.name, 'name:en': split.name }, geometry: el.geometry.slice(i) },
-    ];
+    const parts = [el];
+    (splits[el.id] || []).forEach(({ at, name }, n) => {
+      const rest = parts.at(-1);
+      const gaps = rest.geometry.map((p) => distance([p.lon, p.lat], at));
+      const i = gaps.indexOf(Math.min(...gaps));
+      if (i === 0 || i === gaps.length - 1) return;
+      parts.splice(
+        -1,
+        1,
+        { ...rest, geometry: rest.geometry.slice(0, i + 1) },
+        { ...rest, id: n ? -(el.id * 10 + n) : -el.id, tags: { ...el.tags, name, 'name:ja': name, 'name:en': '' }, geometry: rest.geometry.slice(i) },
+      );
+    });
+    return parts;
   });
 }
 
@@ -519,7 +535,10 @@ function toFeatures(osm, guide = []) {
         difficulty: tags['piste:difficulty'] || '',
         color: diff.color,
         grooming: tags['piste:grooming'] || '',
-        lit: tags['piste:lit'] || tags.lit || '',
+        lit: tags.lit || '', // withNight の印
+        litHours: el.night?.hours || '',
+        ...(el.night?.clip && { litClip: el.night.clip }),
+        ...(el.night?.light && { light: el.night.light }),
         description,
         winding: !!el.bed,
       },
@@ -713,6 +732,7 @@ function buildRunList(features) {
         color: g.color,
         grooming: g.grooming,
         lit: g.lit,
+        litHours: g.litHours,
         description: g.description,
         coords,
         length,
@@ -748,14 +768,19 @@ const scenery = { season: 'winter', time: 'noon', weather: 'clear' };
 
 function applyLook(changes = {}) {
   Object.assign(scenery, changes);
-  const look = atmosphere.describe(scenery);
+  const look = atmosphere.describe({ ...scenery, floodlit: !!current?.resort.night });
   const paint = (layer, props) => Object.entries(props).forEach(([name, value]) => map.setPaintProperty(layer, name, value));
+  paint('background', { 'background-color': look.ground });
   paint('photo', look.photo);
   for (const id of ['snow-shade', 'run-areas-snow', 'runs-snow']) map.setLayoutProperty(id, 'visibility', look.winter ? 'visible' : 'none');
+  paint('run-areas-snow', { 'fill-color': look.piste });
+  paint('runs-snow', { 'line-color': look.piste });
+  paint('runs-casing', { 'line-color': look.casing });
   paint('snow-shade', look.snowShade);
   map.setLayoutProperty('sun-shade', 'visibility', look.sunShade ? 'visible' : 'none');
   if (look.sunShade) paint('sun-shade', look.sunShade);
   map.setSky(look.sky);
+  night3d.applyLook(look);
   for (const key of ['season', 'time', 'weather']) {
     document.querySelectorAll(`[data-${key}]`).forEach((b) => {
       b.classList.toggle('active', b.dataset[key] === scenery[key]);
@@ -763,13 +788,28 @@ function applyLook(changes = {}) {
     });
   }
   document.querySelector('[data-weather=storm]').textContent = look.winter ? '🌨 吹雪' : '🌫 霧';
+  $('people').hidden = $('hud-people').hidden = !look.winter; // 人が滑るのは冬だけ
   snowfall.setSeason(scenery.season, scenery.weather === 'storm');
   if (typeof buildings3d !== 'undefined') buildings3d.setLook(look);
 }
 
-const initialResort = RESORTS.find((r) => r.id === new URLSearchParams(location.search).get('resort')) || RESORTS[0];
+// 最初に開くエリア。URL に無ければ (ホーム画面から開いたときなど) 前回見ていたエリア。どちらも無ければ undefined
+const LAST_RESORT = 'ski:last-resort';
+function firstResort() {
+  let last = null;
+  try {
+    last = localStorage.getItem(LAST_RESORT);
+  } catch {}
+  const asked = new URLSearchParams(location.search).get('resort');
+  // iPhone のアプリ (ホーム画面のアイコン) は、追加したときの URL で毎回開くことがあるので、前回のエリアを優先する
+  const id = (navigator.standalone && last) || asked || last;
+  return RESORTS.find((r) => r.id === id);
+}
+
+const initialResort = firstResort() || RESORTS[0];
 const MAX_PITCH = 85;
 const map = new maplibregl.Map({
+  pixelRatio: Math.min(window.devicePixelRatio || 1, 2), // speed.js が、重いときはさらに下げる
   attributionControl: false, // 下で追加 (スマホでは小さく畳んだ表示にする)
   container: 'map',
   center: initialResort.center,
@@ -814,6 +854,7 @@ const map = new maplibregl.Map({
         attribution: `${OSM_ATTRIBUTION} | ${TREE_ATTRIBUTION}`,
       },
       highlight: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+      ...night3d.sources, // 夜の明かり
     },
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': '#f4f7fa' } },
@@ -866,6 +907,7 @@ const map = new maplibregl.Map({
         layout: { visibility: 'none' },
         paint: { 'hillshade-illumination-anchor': 'map', 'hillshade-exaggeration': 0.5 },
       },
+      ...night3d.layers,
       {
         id: 'runs-casing',
         type: 'line',
@@ -981,7 +1023,14 @@ map.addControl(
   },
   'top-right',
 );
-map.addControl(new maplibregl.ScaleControl(), 'bottom-right');
+// 縮尺の目盛り。地図が動くたびに画面全体の奥行きを描き直して読み戻すので、滑走中・乗車中は外し、スマホでは付けない
+const scaleControl = isCompactScreen() ? null : new maplibregl.ScaleControl();
+function showScale(on) {
+  if (!scaleControl || map.hasControl(scaleControl) === on) return;
+  if (on) map.addControl(scaleControl, 'bottom-right');
+  else map.removeControl(scaleControl);
+}
+showScale(true);
 map.addControl(
   new maplibregl.AttributionControl({
     compact: window.matchMedia('(max-width: 600px), (max-height: 500px)').matches,
@@ -1031,7 +1080,7 @@ const snowfall = (() => {
   let last = 0;
 
   function resize() {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = 1; // 雪の粒はぼやけていてよいので、細かく描かない
     canvas.width = canvas.clientWidth * dpr;
     canvas.height = canvas.clientHeight * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1051,7 +1100,9 @@ const snowfall = (() => {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    // 夜の雪は、照明の近くでだけ白く光る
+    const light = scenery.time === 'night' ? 0.16 + 0.7 * night3d.here : 0.85;
+    ctx.fillStyle = ctx.strokeStyle = `rgba(255,255,255,${light})`;
     ctx.lineCap = 'round';
     if (storm) {
       const gust = 260 + 120 * Math.sin(time / 1700) + 60 * Math.sin(time / 610); // 風の強弱
@@ -1205,9 +1256,38 @@ $('trees-toggle').addEventListener('change', (e) => {
   trees3d.enabled = e.target.checked;
   map.triggerRepaint();
 });
+// 冬のゲレンデを滑るほかの人。パネルと、滑走中・乗車中の画面下のどちらからでも選べる。選んだほうを次回も使う
+const PEOPLE = 'ski:people';
+let people = true; // buildings.js が描くときに見る
+function setPeople(on) {
+  people = on;
+  document.querySelectorAll('[data-people]').forEach((b) => {
+    const active = (b.dataset.people === 'on') === on;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+  const hud = $('hud-people');
+  hud.classList.toggle('off', !on);
+  hud.lastChild.textContent = on ? ' 人あり' : ' 人なし';
+  hud.setAttribute('aria-label', on ? 'ほかの人を消す' : 'ほかの人を出す');
+  map.triggerRepaint();
+}
+function choosePeople(on) {
+  setPeople(on);
+  try {
+    localStorage.setItem(PEOPLE, on ? 'on' : 'off');
+  } catch {}
+}
+document.querySelectorAll('[data-people]').forEach((b) => b.addEventListener('click', () => choosePeople(b.dataset.people === 'on')));
+$('hud-people').addEventListener('click', () => choosePeople(!people));
+try {
+  setPeople(localStorage.getItem(PEOPLE) !== 'off');
+} catch {
+  setPeople(true);
+}
 
 // エリアの一覧は地方ごとにまとめ、北から並べる。長いので、エリアを選んだら畳む
-$('resort-picker').open = !new URLSearchParams(location.search).has('resort');
+$('resort-picker').open = !firstResort();
 const listed = RESORTS.filter((r) => !r.draft).sort((a, b) => b.center[1] - a.center[1]);
 for (const region of new Set(listed.map((r) => r.region))) {
   const group = document.createElement('div');
@@ -1289,6 +1369,9 @@ async function selectResort(resort) {
   document.querySelectorAll('.resort-btn').forEach((b) => b.classList.toggle('active', b.dataset.id === resort.id));
   $('resort-current').textContent = resort.name;
   history.replaceState(null, '', '?resort=' + resort.id);
+  try {
+    localStorage.setItem(LAST_RESORT, resort.id);
+  } catch {} // 保存できない設定でも動くようにする
   setHighlight(null);
   hideInfo();
 
@@ -1338,7 +1421,8 @@ async function selectResort(resort) {
   const areaList = buildAreas(osm, resort, features);
   for (const f of features) {
     const coords = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates;
-    f.properties.area = assignArea(coords, areaList)?.name || 'その他';
+    const fixed = resort.areas?.find((a) => a.ways?.includes(f.id));
+    f.properties.area = (fixed || assignArea(coords, areaList))?.name || 'その他';
   }
   const runs = withFinishes(resort.id, buildRunList(features), features);
   const courses = runs.filter((r) => r.difficulty !== 'park'); // パークの線は、本数に数えない
@@ -1365,6 +1449,7 @@ async function selectResort(resort) {
   areas.sort((a, b) => (a.name === 'その他') - (b.name === 'その他') || b.labelAt[1] - a.labelAt[1]);
   // routes: null は計算中。標高を読んでから loadRoutes で入れる
   current = { resort, features, runs, lifts, bounds, areas, area: null, network: null, routes: null };
+  if (scenery.time === 'night') applyLook(); // 夜の暗さは、ナイターのあるスキー場かどうかで変わる
 
   map.getSource('ski').setData({ type: 'FeatureCollection', features });
   nameSections(runs, lifts);
@@ -1480,7 +1565,8 @@ function renderAreaLabels() {
         map.fitBounds(bounds, { padding, pitch: 0, bearing: 0, duration: 550, maxZoom: 16 });
       } else focusArea(area);
     });
-    const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(area.labelAt).addTo(map);
+    const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(area.labelAt);
+    if (!document.body.classList.contains('hide-area-labels')) marker.addTo(map);
     marker._area = area;
     areaMarkers.push(marker);
   }
@@ -1559,9 +1645,14 @@ function updateAreaLabelState() {
   }
 }
 
-// フライト中はラベルが視界を遮るので隠す
+// フライト中はラベルが視界を遮るので隠す。見えなくても、付いているだけで地図の奥行きを読み続けて重いので外す
 function setAreaLabelsVisible(visible) {
   document.body.classList.toggle('hide-area-labels', !visible);
+  for (const m of areaMarkers) {
+    if (visible) m.addTo(map);
+    else m.remove();
+  }
+  if (typeof buildings3d !== 'undefined') buildings3d.updatePois();
   if (visible) scheduleLabels();
 }
 
@@ -1956,7 +2047,7 @@ function renderInfo(item) {
   const via = !isLift && !item.isRoute && routeVia(item);
   if (isLift && item.occupancy) stats.push(['定員', `${item.occupancy}人乗り`]);
   if (!isLift && GROOMING[item.grooming]) stats.push(['整備', GROOMING[item.grooming]]);
-  if (!isLift && item.lit === 'yes') stats.push(['ナイター', 'あり']);
+  if (!isLift && item.lit === 'yes') stats.push(['ナイター', item.litHours]);
 
   info.innerHTML = `
     <div class="info-buttons">
@@ -2267,13 +2358,15 @@ const SKI_LINE_LAYERS = ['run-areas', 'runs-casing', 'runs', 'lifts', 'lifts-das
 let uiHidden = false;
 let uiHintTimer = 0;
 let uiHints = 0;
+let shownAgainAt = -Infinity; // 消した表示を、自分で戻した時刻
 function setUiHidden(on) {
+  if (uiHidden && !on) shownAgainAt = performance.now();
   uiHidden = on;
   document.body.classList.toggle('ui-hidden', on);
   for (const id of SKI_LINE_LAYERS) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'none' : 'visible');
   }
-  // 戻し方の案内は、何度も出ると邪魔なので最初の 2 回だけ
+  // 戻し方の案内は、何度も出ると邪魔なので最初の 2 回だけ。スマホでは、戻すボタン (#show-ui) をずっと出しておく
   const touch = window.matchMedia('(pointer: coarse)').matches;
   $('ui-hint').textContent = !on || uiHints >= 2 ? '' : touch ? '画面をタップすると、表示が戻ります' : '画面をクリックするか H キーで、表示が戻ります';
   clearTimeout(uiHintTimer);
@@ -2284,7 +2377,9 @@ function setUiHidden(on) {
 }
 
 // 滑走中・乗車中は、しばらく触らなければ自動で消す。一時停止中や、説明・パネルを開いて読んでいる間は消さない
+// 自分で戻したあとは、ボタンを探して押せるよう長めに待つ
 const AUTO_HIDE_MS = 4000;
+const AUTO_HIDE_AGAIN_MS = 10000;
 let autoHideTimer = 0;
 const touching = new Set(); // 押している指・マウス
 function armAutoHide() {
@@ -2294,9 +2389,12 @@ function armAutoHide() {
     const reading = !$('info').classList.contains('minimized') || (isCompactScreen() && !$('panel').classList.contains('collapsed'));
     if (tour?.paused || touching.size || reading) armAutoHide();
     else setUiHidden(true);
-  }, AUTO_HIDE_MS);
+  }, performance.now() - shownAgainAt < AUTO_HIDE_AGAIN_MS ? AUTO_HIDE_AGAIN_MS : AUTO_HIDE_MS);
 }
-window.addEventListener('pointerdown', (e) => touching.add(e.pointerId), true);
+window.addEventListener('pointerdown', (e) => {
+  if (e.isPrimary) touching.clear(); // 指を離した知らせが届かなかったものを忘れる
+  touching.add(e.pointerId);
+}, true);
 for (const type of ['pointerup', 'pointercancel']) {
   window.addEventListener(type, (e) => {
     touching.delete(e.pointerId);
@@ -2307,20 +2405,34 @@ $('autohide-toggle').addEventListener('change', armAutoHide);
 
 for (const id of ['hide-ui', 'hide-ui-map']) $(id).addEventListener('click', () => setUiHidden(true));
 
+// 消している間は、画面のどこをタップしても表示を戻す。なぞって見回したとき (指が動いたとき) は戻さない。
+// スマホでは、指がわずかに動いただけで click が届かないことがあるので、指を離したことを直接見る
 {
-  // 消している間のタップは、コースを選ばずに表示を戻す。なぞって見回したとき (指が動いたとき) は戻さない
-  const container = map.getCanvasContainer();
-  let down = null;
-  container.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }), true);
-  container.addEventListener(
-    'click',
-    (e) => {
-      if (!uiHidden) return;
-      e.stopImmediatePropagation();
-      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) setUiHidden(false);
-    },
-    true,
-  );
+  const isCredit = (e) => e.target.closest?.('.maplibregl-ctrl-attrib'); // 地図の出典は、消している間も押せる
+  let down = null; // 押し始めた所。2 本指のときは null
+  let dragged = false;
+  let restored = false; // 今のタップで表示を戻した
+  window.addEventListener('pointerdown', (e) => {
+    down = uiHidden && e.isPrimary && !isCredit(e) ? { x: e.clientX, y: e.clientY } : null;
+    dragged = restored = false;
+  }, true);
+  window.addEventListener('pointerup', (e) => {
+    if (!down || !uiHidden) return;
+    dragged = Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 16;
+    down = null;
+    if (dragged) return;
+    setUiHidden(false);
+    restored = true;
+  }, true);
+  window.addEventListener('click', (e) => {
+    // 表示を戻したタップの click は、あとから届く。指の下に出てきたボタンや、地図のコースを押さないようにする
+    const late = restored && e.detail > 0;
+    restored = false;
+    if (!late && (!uiHidden || isCredit(e))) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (uiHidden && !dragged) setUiHidden(false);
+  }, true);
 }
 window.addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return;
@@ -2531,6 +2643,7 @@ function setFreeLook(on) {
   // 水平より上も向けるようにする。85° で止めると、登るリフトではカメラのほうが空中へ持ち上がってしまう
   map.setMaxPitch(on ? 175 : MAX_PITCH);
   setAreaLabelsVisible(!on);
+  showScale(!on);
   document.body.classList.toggle('free-look', on);
   if (!on && uiHidden) setUiHidden(false); // 滑り終えたら表示を戻す
   armAutoHide(); // 滑り始めたら数え始め、終えたら止める
@@ -2538,6 +2651,10 @@ function setFreeLook(on) {
 
 {
   const container = map.getCanvasContainer();
+  // 地図は、指やマウスが動くたびに、その下の場所を求めて画面全体を描き直す。フライト中は使わないので、地図へ渡さない
+  for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'mousedown', 'mousemove', 'mouseup', 'mouseover', 'mouseout']) {
+    container.addEventListener(type, (e) => tour?.kind === 'path' && e.stopImmediatePropagation(), { capture: true, passive: true });
+  }
   // 1本指/マウス: 左右で回り込み・上下で視線 (一人称) か高さ、2本指: ピンチで距離
   const pointers = new Map();
   let pinchDist = null;
@@ -2700,3 +2817,43 @@ $('orbit').addEventListener('click', async () => {
   };
   tour.frame = requestAnimationFrame(step);
 });
+
+// ---------------------------------------------------------------------------
+// ホーム画面に置く (スマホのブラウザで開いているときだけ案内する)
+// ---------------------------------------------------------------------------
+
+(() => {
+  const opened = navigator.standalone || window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/.test(navigator.userAgent);
+  if (opened || !(isIOS || isAndroid)) return;
+  // iPhone の手順は、Apple の iPhone ユーザガイド (iOS 26) による。共有ボタンの場所は、Safari のタブの設定と iOS の版で変わる
+  const inApp = /Line\/|Instagram|FBAN|FBAV|Twitter/i.test(navigator.userAgent); // ほかのアプリの中のブラウザ。ここからは追加できない
+  const steps = isIOS
+    ? [
+        ...(inApp ? ['このページを Safari で開き直す(アプリの中のブラウザからは追加できません)'] : []),
+        'Safari の画面の下にある「…」(または □ から ↑ が出た共有ボタン)を押す',
+        '「共有」を押す(共有ボタンから開いたときは、次へ)',
+        '下へスクロールして「ホーム画面に追加」を押す(見えなければ「その他」の中)',
+        '「Webアプリとして開く」をオンにして「追加」を押す',
+      ]
+    : [...(inApp ? ['このページを Chrome で開き直す(アプリの中のブラウザからは追加できません)'] : []), 'ブラウザのメニュー(︙)を押す', '「ホーム画面に追加」を押す', '「インストール」を押す'];
+  let prompt = null; // Android の Chrome などが用意する、追加の確認画面
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    prompt = e;
+  });
+  window.addEventListener('appinstalled', () => ($('install').hidden = true));
+  $('install').hidden = false;
+  $('install-button').addEventListener('click', () => {
+    if (prompt) {
+      prompt.prompt();
+      prompt = null;
+      return;
+    }
+    const list = $('install-steps');
+    list.hidden = !list.hidden;
+    $('install-button').setAttribute('aria-expanded', String(!list.hidden));
+    list.replaceChildren(...steps.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
+  });
+})();

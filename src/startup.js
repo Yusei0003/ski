@@ -31,8 +31,29 @@ const startup = (() => {
     }
   }, true);
   // 先に WebGL を確認し、地図が使えない場合は依存する機能を起動しない。
-  const scripts = ['resorts', 'parks', 'osm-query', 'routes', 'atmosphere', 'app', 'lifts3d',
-    'carriers3d', 'snow3d', 'effects3d', 'trees3d', 'juhyo3d', 'landmarks3d', 'park3d', 'buildings', 'compare'];
+  const scripts = [
+    'src/resorts.js',
+    'data/lamps.js',
+    'src/parks.js',
+    'src/osm-query.js',
+    'src/routes.js',
+    'src/atmosphere.js',
+    'src/night3d.js',
+    'src/app.js',
+    'src/lifts3d.js',
+    'src/carriers3d.js',
+    'src/snow3d.js',
+    'src/stars3d.js',
+    'src/skiers3d.js',
+    'src/effects3d.js',
+    'src/speed.js',
+    'src/trees3d.js',
+    'src/juhyo3d.js',
+    'src/landmarks3d.js',
+    'src/park3d.js',
+    'src/buildings.js',
+    'src/compare.js',
+  ];
   function loadApp() {
     if (failed || !window.maplibregl) {
       unavailable('地図ライブラリを読み込めませんでした。通信環境を確認してください。');
@@ -48,7 +69,7 @@ const startup = (() => {
     startup.ready = Promise.all(scripts.map((name) => new Promise((resolve) => {
       const script = document.createElement('script');
       script.async = false;
-      script.src = 'src/' + name + '.js';
+      script.src = name;
       script.onload = () => resolve(true);
       script.onerror = () => {
         unavailable('アプリの読み込みに失敗しました。通信環境を確認してください。');

@@ -99,7 +99,7 @@ const carriers3d = (() => {
   // profiles: lifts3d.build の結果の profiles
   function create(THREE, profiles, winter) {
     const group = new THREE.Group();
-    const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    const material = night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
     const meshes = new Map(); // 形の種類 → InstancedMesh
     const lifts = profiles.map((p, i) => {
       const type = typeOf(p, winter);
