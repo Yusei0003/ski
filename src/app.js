@@ -1210,6 +1210,10 @@ $('trees-toggle').addEventListener('change', (e) => {
   trees3d.enabled = e.target.checked;
   map.triggerRepaint();
 });
+$('skiers-toggle').addEventListener('change', (e) => {
+  skiers3d.enabled = e.target.checked;
+  map.triggerRepaint();
+});
 
 // エリアの一覧は地方ごとにまとめ、北から並べる。長いので、エリアを選んだら畳む
 $('resort-picker').open = !firstResort();

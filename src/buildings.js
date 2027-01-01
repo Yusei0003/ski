@@ -41,6 +41,7 @@ const buildings3d = (() => {
   let effects = null; // effects3d.create の結果
   let snowSurface = null; // snow3d.create の結果
   let nightLights = null; // night3d.create の結果
+  let skiers = null; // skiers3d.create の結果
   let carriers = null; // carriers3d.create の結果
   let ride = null; // 乗車中のリフト { key, x, z, inside }
   let lastRender = 0;
@@ -693,6 +694,15 @@ const buildings3d = (() => {
     if (snowSurface) scene.add(snowSurface.mesh);
   }
 
+  function setSkiers(next) {
+    if (skiers) {
+      scene.remove(skiers.group);
+      skiers.dispose();
+    }
+    skiers = next;
+    if (skiers) scene.add(skiers.group);
+  }
+
   function applyLight() {
     if (!sun) return;
     sun.position.set(...look.sun.dir);
@@ -786,12 +796,17 @@ const buildings3d = (() => {
         }
       }
       snowSurface?.update({ look, eye, exag, height, wanted: !slow });
+      let moving = 0; // 動いているものの数
       if (carriers) {
         carriers.group.visible = zoom > LIFT_MIN_ZOOM;
-        const moving = carriers.group.visible && carriers.update(eye, dt, ride) > 0;
-        // いすが見えている間は、地図を動かしていなくても描き続ける (端末で動きを減らす設定にしていれば止めておく)
-        if (moving && !tour && !reduceMotion.matches) animate();
+        if (carriers.group.visible) moving += carriers.update(eye, dt, ride);
       }
+      if (skiers) {
+        if (skiers3d.enabled) moving += skiers.update({ look, eye, exag, height, dt, slow });
+        else skiers.group.visible = false;
+      }
+      // いすや人が見えている間は、地図を動かしていなくても描き続ける (端末で動きを減らす設定にしていれば止めておく)
+      if (moving && !tour && !reduceMotion.matches) animate();
       const pixelsHigh = map.getCanvas().height;
       nightLights?.update({ look, eye, exag, focal: pixelsHigh / 2 / Math.tan((map.transform.fov * Math.PI) / 360) });
       effects.update({ look, eye, lat: origin[1], ratio: pixelsHigh / clientHeight, focus: map.transform.cameraToCenterDistance / (512 * 2 ** zoom * meter), aspect: clientWidth / clientHeight });
@@ -892,6 +907,7 @@ const buildings3d = (() => {
       setForest(null);
       setSnowSurface(null);
       setNight(null);
+      setSkiers(null);
     }
     rebuild();
     let data;
@@ -906,7 +922,8 @@ const buildings3d = (() => {
     origin = resort.center;
     shownResort = resort;
     ensureLayer();
-    setSnowSurface(snow3d.create(THREE, toFeatures(osm || { elements: [] }), makeProjector(origin), origin, elevationsAt));
+    const features = toFeatures(osm || { elements: [] });
+    for (const [set, { create }] of [[setSnowSurface, snow3d], [setSkiers, skiers3d]]) set(create(THREE, features, makeProjector(origin), origin, elevationsAt));
     lifts3d.prepare(osm?.elements || [], elevations).then((prepared) => {
       if (my !== token) return;
       liftData = prepared;
@@ -931,7 +948,7 @@ const buildings3d = (() => {
     };
     const forestFailed = (e) => console.warn('木を表示できませんでした', e);
     const showNight = async (buildings) => {
-      const plan = await night3d.prepare(resort, toFeatures(osm || { elements: [] }), buildings, makeProjector(resort.center), elevations);
+      const plan = await night3d.prepare(resort, features, buildings, makeProjector(resort.center), elevations);
       if (my === token) setNight(plan);
     };
     const nightFailed = (e) => console.warn('夜の明かりを準備できませんでした', e);

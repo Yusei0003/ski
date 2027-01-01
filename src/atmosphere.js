@@ -95,6 +95,7 @@ const atmosphere = (() => {
       weather,
       winter,
       night,
+      storm: weather === 'storm',
       tone, // 昼に描いた色に掛ける明るさ
       photo: PHOTO[night ? `${season}Night` : winter && lowSun ? 'lowSun' : season],
       ground: lowSun || night ? t.snow : TIMES.noon.snow, // 写真の下に敷く色
