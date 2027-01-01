@@ -202,13 +202,19 @@ const speed = (() => {
   }
 
   checkMarkersTogether();
-  map.once('load', skipLabelDepth);
+  if (map.loaded()) skipLabelDepth();
+  else map.once('load', skipLabelDepth);
   map.on('terrain', () => {
     fitTerrain();
     rememberOverlaps();
     aimDepth();
   });
-  document.addEventListener('DOMContentLoaded', apply); // ほかのスクリプトがそろってから
+  // 動的な読込では DOMContentLoaded が先に終わる。木などの描画機能がそろってから初期画質を適用する。
+  if (typeof startup !== 'undefined' && startup.ready) {
+    startup.ready.then((ok) => { if (ok) apply(); });
+  } else {
+    document.addEventListener('DOMContentLoaded', apply);
+  }
   checkPowerSaving();
 
   const api = {
