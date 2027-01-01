@@ -352,10 +352,14 @@ const trees3d = (() => {
         rimed: { value: 0 },
         haze: { value: new THREE.Color() },
         sunlight: { value: new THREE.Color(1, 1, 1) },
+        ...night3d.shared,
       },
       vertexShader: `
         attribute vec4 tree; // 東, 標高, 南, 木の高さ (m)
         attribute vec3 look; // 絵の番号, 見える距離の割合, 明るさ
+        uniform vec3 sunlight;
+        varying vec3 vSun;
+        ${night3d.GLSL}
         uniform vec3 eye;
         uniform float exag;
         uniform float reach;
@@ -377,13 +381,14 @@ const trees3d = (() => {
           vec3 p = root + right * position.x * size + up * (position.y * size - 0.04 * size);
           vUv = ${TREE_UV};
           vLight = look.z;
+          vSun = sunlight + lampAt(tree.xz) * 1.1;
           vHaze = smoothstep(0.15, 1.0, d / ${REACH}.0) * 0.45;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
         }`,
       fragmentShader: `
         uniform sampler2D atlas;
         uniform vec3 haze;
-        uniform vec3 sunlight;
+        varying vec3 vSun;
         varying vec2 vUv;
         varying float vLight;
         varying float vHaze;
@@ -393,7 +398,7 @@ const trees3d = (() => {
           vec2 px = fwidth(vUv) * vec2(${TILE * KINDS}.0, ${TILE * 2}.0);
           float level = max(0.0, log2(max(px.x, px.y)));
           if (c.a * (1.0 + level * 0.3) < 0.5) discard;
-          gl_FragColor = vec4(mix(c.rgb / c.a * vLight * sunlight, haze, vHaze), 1.0);
+          gl_FragColor = vec4(mix(c.rgb / c.a * vLight * vSun, haze, vHaze), 1.0);
         }`,
     });
   }
@@ -546,7 +551,7 @@ const trees3d = (() => {
       u.reach.value = reach;
       u.atlas.value = atlas(THREE, look.winter);
       u.haze.value.setRGB(...look.haze);
-      u.sunlight.value.setRGB(...(look.sun.low ? [1.05, 0.98, 0.93] : [1, 1, 1]));
+      u.sunlight.value.setRGB(...(look.sun.low ? [1.05, 0.98, 0.93] : look.tone));
       u.rimed.value = rime && look.winter ? 1 : 0;
       const shadows = allowed && look.shadow > 0;
       if (shadows) {

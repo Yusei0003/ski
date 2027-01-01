@@ -158,9 +158,9 @@ const landmarks3d = (() => {
           g = Math.min(255, g * t);
           b = Math.min(255, b * t + 6);
         }
-        out[i * 4] = r;
-        out[i * 4 + 1] = g;
-        out[i * 4 + 2] = b;
+        out[i * 4] = r * look.tone[0];
+        out[i * 4 + 1] = g * look.tone[1];
+        out[i * 4 + 2] = b * look.tone[2];
         out[i * 4 + 3] = alpha[i] * 255;
       }
     }
@@ -271,7 +271,8 @@ const landmarks3d = (() => {
     const { w, h, alpha } = d;
     const img = new ImageData(w, h);
     const shade = shader(d, look.sun);
-    const dark = winter ? [78, 112, 160] : [10, 25, 35];
+    const dark = (winter ? [78, 112, 160] : [10, 25, 35]).map((v, c) => v * look.tone[c] * (look.night ? 0.45 : 1));
+    const bright = look.tone.map((v) => 255 * v);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;
@@ -280,7 +281,7 @@ const landmarks3d = (() => {
         const shadow = (1 - smooth(0.15, 0.75, light)) * (winter ? 0.6 : 0.5);
         const white = winter ? (0.2 + 0.55 * snowAt(d, i)) * (1 - rockAt(slope)) : 0;
         const a = 1 - (1 - white) * (1 - shadow); // 白の上に影を重ねた不透明度
-        for (let c = 0; c < 3; c++) img.data[i * 4 + c] = a ? (dark[c] * shadow + 255 * white * (1 - shadow)) / a : 255;
+        for (let c = 0; c < 3; c++) img.data[i * 4 + c] = a ? (dark[c] * shadow + bright[c] * white * (1 - shadow)) / a : 255;
         img.data[i * 4 + 3] = a * alpha[i] * 255;
       }
     }

@@ -40,6 +40,7 @@ const buildings3d = (() => {
   let ambient = null;
   let effects = null; // effects3d.create の結果
   let snowSurface = null; // snow3d.create の結果
+  let nightLights = null; // night3d.create の結果
   let carriers = null; // carriers3d.create の結果
   let ride = null; // 乗車中のリフト { key, x, z, inside }
   let lastRender = 0;
@@ -624,8 +625,8 @@ const buildings3d = (() => {
     wallTexture ||= windowTexture();
     const group = new THREE.Group();
     group.add(
-      new THREE.Mesh(toGeometry(walls), new THREE.MeshLambertMaterial({ vertexColors: true, map: wallTexture, side: THREE.DoubleSide })),
-      new THREE.Mesh(toGeometry(roofs), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })),
+      new THREE.Mesh(toGeometry(walls), night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, map: wallTexture, side: THREE.DoubleSide }), { windows: true })),
+      new THREE.Mesh(toGeometry(roofs), night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))),
     );
     mesh = group;
     scene.add(mesh);
@@ -635,7 +636,7 @@ const buildings3d = (() => {
   let peakKey = null; // 作ってある山の [データ, 見た目]。起伏の強調は描くときに渡すので、作り直さない
   function rebuildPeaks() {
     // 光の向きが変わるときだけ描き直す
-    const light = [look.season, look.sun.low && look.time, look.haze].join();
+    const light = [look.season, (look.sun.low || look.night) && look.time, look.haze].join();
     if (peakKey?.[0] === peakData && peakKey?.[1] === light) return;
     peakKey = [peakData, light];
     for (const m of peakMeshes) {
@@ -701,6 +702,18 @@ const buildings3d = (() => {
     ambient.intensity = look.ambient.power;
   }
 
+  // 夜の明かり。plan: night3d.prepare の結果 (明かりが無いエリアは null)
+  function setNight(plan) {
+    if (nightLights) {
+      scene.remove(nightLights.group);
+      nightLights.dispose();
+    }
+    nightLights = night3d.create(THREE, plan);
+    scene.add(nightLights.group);
+    if (look.night) rebuildPark(); // 照らされたパークの色を付け直す
+    map.triggerRepaint();
+  }
+
   function setForest(next) {
     if (forest) {
       scene.remove(forest.group);
@@ -723,6 +736,7 @@ const buildings3d = (() => {
       sun = new THREE.DirectionalLight(0xffffff, 1);
       ambient = new THREE.HemisphereLight(0xffffff, 0x8a8f96, 1);
       applyLight();
+      night3d.setup(THREE);
       effects = effects3d.create(THREE);
       scene.add(sun, ambient, effects.group);
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
@@ -778,7 +792,9 @@ const buildings3d = (() => {
         // いすが見えている間は、地図を動かしていなくても描き続ける (端末で動きを減らす設定にしていれば止めておく)
         if (moving && !tour && !reduceMotion.matches) animate();
       }
-      effects.update({ look, eye, focus: map.transform.cameraToCenterDistance / (512 * 2 ** zoom * meter), aspect: clientWidth / clientHeight });
+      const pixelsHigh = map.getCanvas().height;
+      nightLights?.update({ look, eye, exag, focal: pixelsHigh / 2 / Math.tan((map.transform.fov * Math.PI) / 360) });
+      effects.update({ look, eye, lat: origin[1], ratio: pixelsHigh / clientHeight, focus: map.transform.cameraToCenterDistance / (512 * 2 ** zoom * meter), aspect: clientWidth / clientHeight });
       renderer.resetState();
       renderer.render(scene, camera);
     },
@@ -875,6 +891,7 @@ const buildings3d = (() => {
     if (scene) {
       setForest(null);
       setSnowSurface(null);
+      setNight(null);
     }
     rebuild();
     let data;
@@ -913,8 +930,14 @@ const buildings3d = (() => {
       if (prepared && my === token) setForest(trees3d.create(THREE, prepared, origin, elevationsAt, resort.juhyo));
     };
     const forestFailed = (e) => console.warn('木を表示できませんでした', e);
+    const showNight = async (buildings) => {
+      const plan = await night3d.prepare(resort, toFeatures(osm || { elements: [] }), buildings, makeProjector(resort.center), elevations);
+      if (my === token) setNight(plan);
+    };
+    const nightFailed = (e) => console.warn('夜の明かりを準備できませんでした', e);
     if (!data?.elements?.length) {
       showForest([]).catch(forestFailed);
+      showNight([]).catch(nightFailed);
       return;
     }
     const lifts = (osm?.elements || [])
@@ -927,6 +950,7 @@ const buildings3d = (() => {
     state = { resort, parsed, ground: null };
     setPois([...parsed.pois, ...park3d.poisOf(resort)]);
     showForest(parsed.buildings).catch(forestFailed);
+    showNight(parsed.buildings).catch(nightFailed);
     const ground = await groundOf(parsed.buildings);
     if (my !== token) return;
     state.ground = ground;

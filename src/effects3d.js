@@ -2,7 +2,8 @@
 // 霧・日の光・画面全体の色合い (atmosphere.js で決めた時間帯と天気を、立体の画面に反映する)
 //
 //   霧     … カメラを囲む半透明の球を何重にも置く。遠い物ほど多くの球の向こうになり、かすんで見える
-//   日の光 … 太陽の方向に、にじんだ光を描く (山に隠れる)
+//   日の光 … 太陽 (夜は月) の方向に、にじんだ光を描く (山に隠れる)
+//   星     … 夜、季節の星空 (stars3d.js の明るい星と、細かい星) を、その土地から見える向きに描く
 //   色合い … 最後に画面全体へ色を掛ける (夕方は橙、くもりは灰色)
 // 描画は buildings.js が受け持つ。
 // ---------------------------------------------------------------------------
@@ -66,7 +67,7 @@ const effects3d = (() => {
         blendDst: THREE.OneMinusSrcColorFactor, // スクリーン合成。明るい空でも白く飛びすぎない
         blendSrcAlpha: THREE.ZeroFactor,
         blendDstAlpha: THREE.OneFactor,
-        uniforms: { color: { value: new THREE.Color() }, power: { value: 0 }, sun: { value: new THREE.Vector3() }, aspect: { value: 1 } },
+        uniforms: { color: { value: new THREE.Color() }, power: { value: 0 }, halo: { value: 0.55 }, sun: { value: new THREE.Vector3() }, aspect: { value: 1 } },
         vertexShader: `
           uniform vec3 sun;
           uniform float aspect;
@@ -80,10 +81,11 @@ const effects3d = (() => {
         fragmentShader: `
           uniform vec3 color;
           uniform float power;
+          uniform float halo;
           varying vec2 vPos;
           void main() {
             float d = length(vPos);
-            float light = pow(max(0.0, 1.0 - d), 3.0) * 0.55 + smoothstep(0.052, 0.035, d);
+            float light = pow(max(0.0, 1.0 - d), 3.0) * halo + smoothstep(0.052, 0.035, d);
             gl_FragColor = vec4(color * light * power, 1.0);
           }`,
       }),
@@ -113,7 +115,10 @@ const effects3d = (() => {
     group.add(grade);
 
     // eye: カメラの位置 / focus: カメラから地図の中心までの距離 (m) / aspect: 画面の横 ÷ 縦
-    function update({ look, eye, focus, aspect }) {
+    let sky = null; // 作ってある星空 { key, points }
+
+    // ratio: 画面の 1 点が何画素か / lat: 緯度
+    function update({ look, eye, focus, aspect, ratio, lat }) {
       const { fog } = look;
       for (const { mesh, r, gap } of shells) {
         mesh.visible = !!fog;
@@ -125,11 +130,29 @@ const effects3d = (() => {
         mesh.material.uniforms.color.value.setRGB(...fog.color);
         mesh.material.uniforms.alpha.value = 1 - Math.exp(-gap);
       }
+      if (look.stars) {
+        const key = `${look.season},${lat}`;
+        if (sky?.key !== key) {
+          if (sky) {
+            group.remove(sky.points);
+            sky.points.geometry.dispose();
+            sky.points.material.dispose();
+          }
+          sky = { key, points: stars3d.create(THREE, look.season, lat) };
+          group.add(sky.points);
+        }
+        const u = sky.points.material.uniforms;
+        u.eye.value.copy(eye);
+        u.ratio.value = ratio;
+        u.time.value = performance.now() / 1000;
+      }
+      if (sky) sky.points.visible = !!look.stars;
       glow.visible = !!look.glow;
       if (look.glow) {
         const u = glow.material.uniforms;
         u.color.value.setRGB(...look.glow.color);
         u.power.value = look.glow.power;
+        u.halo.value = look.glow.halo;
         u.sun.value.set(...look.sun.dir).multiplyScalar(30000).add(eye);
         u.aspect.value = aspect;
       }

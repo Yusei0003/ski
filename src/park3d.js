@@ -370,7 +370,8 @@ const park3d = (() => {
         // 雪の面は、どれも外側がこの向きになる順に点を並べてある
         const n = [u[2] * v[1] - u[1] * v[2], u[0] * v[2] - u[2] * v[0], u[1] * v[0] - u[0] * v[1]];
         const size = Math.hypot(...n) || 1;
-        const color = shadeOf(shape.colors[i], n.map((w) => w / size), look);
+        const lamp = night3d.sample(a[0], a[2]);
+        const color = shadeOf(shape.colors[i], n.map((w) => w / size), look).map((v, k) => v * Math.min(1, look.tone[k] + lamp[k]));
         position.push(...a, ...b, ...c);
         colors.push(...color, ...color, ...color);
       }

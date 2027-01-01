@@ -293,7 +293,18 @@ function withCorrections(id, osm) {
     const merged = Object.entries({ ...tags, ...renewed }).filter(([, value]) => value !== null);
     elements.push({ ...el, tags: Object.fromEntries(merged) });
   }
-  return { ...osm, elements: withCourseFixes(id, withSplits(resort, elements)) };
+  return { ...osm, elements: withNight(resort, withCourseFixes(id, withSplits(resort, elements))) };
+}
+
+// ナイターのコースに印を付ける。OSM の lit は古いことがあるので使わず、resorts.js の night に書いたものだけにする
+function withNight({ night = [] }, elements) {
+  return elements.map((el) => {
+    if (!el.tags?.['piste:type']) return el;
+    const has = (list = []) => list.includes(el.id) || list.includes(osmName(el.tags));
+    const plan = night.find((n) => has(n.runs) || has(n.guess));
+    const tags = { ...el.tags, lit: plan ? (has(plan.runs) ? 'yes' : 'guess') : '', 'piste:lit': '' };
+    return { ...el, tags, ...(plan && { night: plan }) };
+  });
 }
 
 const courseFixesOf = (id) => window.RESORTS.find((r) => r.id === id)?.courseFixes || {};
@@ -510,7 +521,9 @@ function toFeatures(osm, guide = []) {
         difficulty: tags['piste:difficulty'] || '',
         color: diff.color,
         grooming: tags['piste:grooming'] || '',
-        lit: tags['piste:lit'] || tags.lit || '',
+        lit: tags.lit || '', // withNight の印
+        litHours: el.night?.hours || '',
+        ...(el.night?.clip && { litClip: el.night.clip }),
         description,
         winding: !!el.bed,
       },
@@ -704,6 +717,7 @@ function buildRunList(features) {
         color: g.color,
         grooming: g.grooming,
         lit: g.lit,
+        litHours: g.litHours,
         description: g.description,
         coords,
         length,
@@ -744,10 +758,14 @@ function applyLook(changes = {}) {
   paint('background', { 'background-color': look.ground });
   paint('photo', look.photo);
   for (const id of ['snow-shade', 'run-areas-snow', 'runs-snow']) map.setLayoutProperty(id, 'visibility', look.winter ? 'visible' : 'none');
+  paint('run-areas-snow', { 'fill-color': look.piste });
+  paint('runs-snow', { 'line-color': look.piste });
+  paint('runs-casing', { 'line-color': look.casing });
   paint('snow-shade', look.snowShade);
   map.setLayoutProperty('sun-shade', 'visibility', look.sunShade ? 'visible' : 'none');
   if (look.sunShade) paint('sun-shade', look.sunShade);
   map.setSky(look.sky);
+  night3d.applyLook(look);
   for (const key of ['season', 'time', 'weather']) {
     document.querySelectorAll(`[data-${key}]`).forEach((b) => {
       b.classList.toggle('active', b.dataset[key] === scenery[key]);
@@ -816,6 +834,7 @@ const map = new maplibregl.Map({
         attribution: `${OSM_ATTRIBUTION} | ${TREE_ATTRIBUTION}`,
       },
       highlight: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+      ...night3d.sources, // 夜の明かり
     },
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': '#f4f7fa' } },
@@ -868,6 +887,7 @@ const map = new maplibregl.Map({
         layout: { visibility: 'none' },
         paint: { 'hillshade-illumination-anchor': 'map', 'hillshade-exaggeration': 0.5 },
       },
+      ...night3d.layers,
       {
         id: 'runs-casing',
         type: 'line',
@@ -1772,7 +1792,7 @@ function renderInfo(item) {
   const via = !isLift && !item.isRoute && routeVia(item);
   if (isLift && item.occupancy) stats.push(['定員', `${item.occupancy}人乗り`]);
   if (!isLift && GROOMING[item.grooming]) stats.push(['整備', GROOMING[item.grooming]]);
-  if (!isLift && item.lit === 'yes') stats.push(['ナイター', 'あり']);
+  if (!isLift && item.lit === 'yes') stats.push(['ナイター', item.litHours]);
 
   info.innerHTML = `
     <div class="info-buttons">

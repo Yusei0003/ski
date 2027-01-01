@@ -2,7 +2,7 @@
 // 季節・時間帯・天気ごとの見た目
 //
 // atmosphere.describe({ season, time, weather }) が、空・写真・陰影・光・霧の色と強さをまとめて返す。
-//   season … winter / summer,  time … morning / noon / evening,  weather … clear / cloudy / storm
+//   season … winter / summer,  time … morning / noon / evening / night,  weather … clear / cloudy / storm
 // 地図の色は app.js の applyLook が、立体の光や霧は buildings.js と effects3d.js などが使う。
 // ---------------------------------------------------------------------------
 
@@ -14,6 +14,9 @@ const atmosphere = (() => {
     // 朝夕の雪。写真の灰色に日ざしのオレンジが重なると茶色く濁るので、写真を薄くして、下に敷いた雪の色 (snow) を透かす
     lowSun: { 'raster-saturation': -1, 'raster-brightness-min': 0.62, 'raster-brightness-max': 1, 'raster-contrast': 0.12, 'raster-opacity': 0.62 },
     summer: { 'raster-saturation': 0, 'raster-brightness-min': 0, 'raster-brightness-max': 1, 'raster-contrast': 0, 'raster-opacity': 1 },
+    // 夜は写真を暗くして、下に敷いた青い地の色を透かす
+    winterNight: { 'raster-saturation': -1, 'raster-brightness-min': 0.03, 'raster-brightness-max': 0.42, 'raster-contrast': 0.15, 'raster-opacity': 0.5 },
+    summerNight: { 'raster-saturation': -0.45, 'raster-brightness-min': 0, 'raster-brightness-max': 0.3, 'raster-contrast': 0, 'raster-opacity': 0.62 },
   };
   const SKY_BLEND = {
     winter: { 'sky-horizon-blend': 0.7, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.6 },
@@ -49,6 +52,18 @@ const atmosphere = (() => {
       tint: { winter: [1, 0.945, 0.925], summer: [1, 0.93, 0.88] },
       gray: 0.82,
     },
+    // sun は月。雪や山は、昼の色に tone を掛けて暗く青くする (画面全体に色を掛けると、明かりまで暗くなる)
+    night: {
+      sun: { winter: [84, 32], summer: [150, 26] },
+      sky: { winter: ['#0a1230', '#33457a', '#202c50'], summer: ['#0a1230', '#31426f', '#1d2846'] },
+      light: '#cdd9f5',
+      shade: '#0b142c',
+      snow: '#33456d',
+      tint: { winter: [1, 1, 1], summer: [1, 1, 1] },
+      gray: 0.15,
+      tone: [0.27, 0.34, 0.52],
+      piste: '#566a98',
+    },
   };
 
   // gray: 色を灰色に寄せる割合 / sun: 日ざしの強さ / haze: 見通せる距離 (m)。この距離で、景色の 6 割が霧に隠れる
@@ -70,14 +85,21 @@ const atmosphere = (() => {
     const [az, al] = [azimuth, altitude].map((d) => (d * Math.PI) / 180);
     const grays = [[0.7, 0.75, 0.8], [0.85, 0.875, 0.9], [0.875, 0.895, 0.915]].map((c) => c.map((v) => v * t.gray));
     const [sky, horizon, fog] = t.sky[season].map((c, i) => mix(parse(c), grays[i], w.gray));
-    const lowSun = time !== 'noon' && weather === 'clear';
+    const night = time === 'night';
+    const lowSun = !night && time !== 'noon' && weather === 'clear';
+    const moon = night && weather === 'clear';
+    const tone = (t.tone || [1, 1, 1]).map((v) => (night && !moon ? v * 0.8 : v));
     return {
       season,
       time,
       weather,
       winter,
-      photo: PHOTO[winter && lowSun ? 'lowSun' : season],
-      ground: lowSun ? t.snow : TIMES.noon.snow, // 写真の下に敷く色
+      night,
+      tone, // 昼に描いた色に掛ける明るさ
+      photo: PHOTO[night ? `${season}Night` : winter && lowSun ? 'lowSun' : season],
+      ground: lowSun || night ? t.snow : TIMES.noon.snow, // 写真の下に敷く色
+      piste: t.piste || '#ffffff', // 圧雪されたゲレンデの帯
+      casing: night ? '#0f1830' : '#ffffff', // コースの線の縁
       sky: {
         'sky-color': toHex(sky),
         'horizon-color': toHex(horizon),
@@ -87,15 +109,15 @@ const atmosphere = (() => {
       },
       // 雪面の陰影。昼は地図の左上から、朝夕は実際の太陽の方向から照らす
       snowShade: {
-        'hillshade-illumination-anchor': lowSun ? 'map' : 'viewport',
-        'hillshade-illumination-direction': lowSun ? azimuth : 315,
-        'hillshade-shadow-color': lowSun ? toHex(mix(parse(t.shade), [1, 1, 1], 0.22)) : '#5a7ca6',
-        'hillshade-highlight-color': lowSun ? toHex(mix(parse(t.light), [1, 1, 1], 0.7)) : '#ffffff',
-        'hillshade-accent-color': lowSun ? toHex(mix(parse(t.shade), [1, 1, 1], 0.62)) : '#9db8d6',
+        'hillshade-illumination-anchor': lowSun || night ? 'map' : 'viewport',
+        'hillshade-illumination-direction': lowSun || night ? azimuth : 315,
+        'hillshade-shadow-color': night ? '#0a1229' : lowSun ? toHex(mix(parse(t.shade), [1, 1, 1], 0.22)) : '#5a7ca6',
+        'hillshade-highlight-color': night ? '#7c90c2' : lowSun ? toHex(mix(parse(t.light), [1, 1, 1], 0.7)) : '#ffffff',
+        'hillshade-accent-color': night ? '#1b294b' : lowSun ? toHex(mix(parse(t.shade), [1, 1, 1], 0.62)) : '#9db8d6',
         'hillshade-exaggeration': weather === 'clear' ? (lowSun ? 0.55 : 0.45) : 0.3,
       },
-      // 朝夕だけ、ゲレンデの白い帯の上にも日なたと日かげを付ける
-      sunShade: lowSun && {
+      // 朝夕と月夜だけ、ゲレンデの白い帯の上にも日なたと日かげを付ける
+      sunShade: (lowSun || moon) && {
         'hillshade-illumination-direction': azimuth,
         'hillshade-shadow-color': `${t.shade}${winter ? '98' : '8c'}`,
         'hillshade-highlight-color': `${t.light}${winter ? '55' : '66'}`,
@@ -107,18 +129,19 @@ const atmosphere = (() => {
         // 太陽の向き (x = 東, y = 上, z = 南)
         dir: [Math.sin(az) * Math.cos(al), Math.sin(al), -Math.cos(az) * Math.cos(al)],
         color: t.light,
-        power: 2.2 * w.sun,
+        power: (night ? 0.5 : 2.2) * w.sun,
         low: lowSun,
       },
-      ambient: { sky: toHex(mix(parse('#dfe8f5'), sky, lowSun ? 0.35 : 0)), power: 1.5 + 1.1 * (1 - w.sun) },
-      tint: mix(t.tint[season], [0.95 * t.gray, 0.965 * t.gray, 0.985 * t.gray], w.gray),
+      ambient: night ? { sky: '#8799cf', power: 0.5 } : { sky: toHex(mix(parse('#dfe8f5'), sky, lowSun ? 0.35 : 0)), power: 1.5 + 1.1 * (1 - w.sun) },
+      tint: night ? [1, 1, 1] : mix(t.tint[season], [0.95 * t.gray, 0.965 * t.gray, 0.985 * t.gray], w.gray),
       haze: mix(horizon, fog, 0.8),
       shade: parse(t.shade),
-      shadow: weather === 'clear' ? 1 : 0, // 木の影の濃さ
-      sparkle: weather === 'clear' ? 1 : 0, // 雪のきらめき
+      shadow: weather === 'clear' && !night ? 1 : 0, // 木の影の濃さ
+      sparkle: weather === 'clear' ? (night ? 0.25 : 1) : 0, // 雪のきらめき
       relief: weather === 'clear' ? (lowSun ? 1.35 : 1) : 0.6, // 雪面の凹凸の見え方
       fog: w.haze && { distance: w.haze, color: fog },
-      glow: weather === 'clear' && { color: parse(t.light), power: time === 'noon' ? 0.5 : 0.85 },
+      glow: weather === 'clear' && { color: parse(t.light), power: night ? 0.95 : time === 'noon' ? 0.5 : 0.85, halo: night ? 0.2 : 0.55 },
+      stars: moon,
     };
   }
 

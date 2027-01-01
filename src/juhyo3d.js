@@ -173,6 +173,8 @@ const juhyo3d = (() => {
   // ------------------------------------------------------------------ 描画
 
   const LIGHT = `
+        varying vec3 vLamp;
+        varying vec3 vLampDir;
         uniform vec3 sunDir;
         uniform vec3 lit;
         uniform vec3 shade;
@@ -182,7 +184,21 @@ const juhyo3d = (() => {
           // 雪の中で光が散るので、日の当たらない側へなだらかに暗くなる。暗い所は、青みがかった日かげの色へ寄せる
           float sun = smoothstep(-0.4, 0.75, dot(n, sunDir)) * power;
           float k = (0.16 + 0.16 * n.y + 0.76 * sun) * mix(0.62, 1.0, open);
-          return mix(mix(shade, lit, clamp(k, 0.0, 1.0)) * light, haze, far);
+          vec3 day = mix(shade, lit, clamp(k, 0.0, 1.0));
+          // 夜の明かりは、明かりのある側の面と、下のほうをよく照らす
+          float toward = 0.4 + 0.6 * smoothstep(-0.5, 0.8, dot(n, vLampDir));
+          return mix((day + vLamp * toward * mix(0.55, 1.0, open)) * light, haze, far);
+        }`;
+  // 足元の明るさと、明るいほうの向き
+  const LAMP = `
+        varying vec3 vLamp;
+        varying vec3 vLampDir;
+        ${night3d.GLSL}
+        void readLamp(vec2 p) {
+          vLamp = lampAt(p) * 1.25;
+          float ahead = dot(lampAt(p + vec2(9.0, 0.0)) - lampAt(p - vec2(9.0, 0.0)), vec3(1.0));
+          float side = dot(lampAt(p + vec2(0.0, 9.0)) - lampAt(p - vec2(0.0, 9.0)), vec3(1.0));
+          vLampDir = normalize(vec3(ahead, 0.12, side));
         }`;
   const TREE = `
         attribute vec4 tree; // 東, 標高, 南, 高さ (m)
@@ -206,6 +222,7 @@ const juhyo3d = (() => {
       power: { value: 1 },
       haze: { value: new THREE.Color() },
       rimed: { value: 0 },
+      ...night3d.shared,
     };
     const atlas = atlasTexture(THREE);
     const quad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
@@ -222,7 +239,9 @@ const juhyo3d = (() => {
         varying float vHaze;
         varying float vLight;
         ${trees3d.TREE_SIZE}
+        ${LAMP}
         void main() {
+          readLamp(tree.xz);
           vec3 root = vec3(tree.x, tree.y * exag, tree.z);
           vec3 toEye = eye - root;
           float d = length(toEye);
@@ -268,7 +287,9 @@ const juhyo3d = (() => {
         varying float vHollow;
         varying float vLight;
         varying float vFar;
+        ${LAMP}
         void main() {
+          readLamp(tree.xz);
           vec3 root = vec3(tree.x, tree.y * exag, tree.z);
           float d = distance(eye, root);
           float size = tree.w * step(d, near + ${OVERLAP}.0) * smoothstep(2.0, 6.0, d);
@@ -421,8 +442,8 @@ const juhyo3d = (() => {
       shared.near.value = NEAR * Math.min(1, reach / trees3d.REACH); // 動きが重い端末では、立体の範囲も狭める
       shared.sunDir.value.set(...look.sun.dir);
       const clear = look.weather === 'clear';
-      shared.lit.value.setRGB(...(look.sun.low ? look.glow.color.map((v) => 0.3 + 0.7 * v) : clear ? [0.985, 0.99, 1] : [0.93, 0.945, 0.965]));
-      shared.shade.value.setRGB(...look.shade.map((c, i) => (clear ? 0.48 + 0.52 * c : [0.7, 0.73, 0.77][i])));
+      shared.lit.value.setRGB(...(look.sun.low ? look.glow.color.map((v) => 0.3 + 0.7 * v) : clear ? [0.985, 0.99, 1] : [0.93, 0.945, 0.965]).map((v, i) => v * look.tone[i] * (look.night ? 1.15 : 1)));
+      shared.shade.value.setRGB(...look.shade.map((c, i) => (look.night ? 0.1 + 0.9 * c : clear ? 0.48 + 0.52 * c : [0.7, 0.73, 0.77][i])));
       shared.power.value = clear ? 1 : 0.35;
       shared.haze.value.setRGB(...look.haze);
       for (const name of ['eye', 'exag', 'reach', 'lay', 'shade', 'strength']) shadowMaterial.uniforms[name].value = shadowUniforms[name].value;
