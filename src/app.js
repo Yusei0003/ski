@@ -221,16 +221,19 @@ function withCleanNames(el) {
   return { ...el, tags: Object.fromEntries(Object.entries(el.tags).map(clean)) };
 }
 
-// 公式と違う名前や、名前の無い線に、公式の名前を付ける (resorts.js の names / slopes)。難易度の違い (difficulties) もここで直す
-function withOfficialNames({ names = {}, slopes = {}, difficulties = {} }, elements) {
+// 公式と違う名前や、名前の無い線に、公式の名前を付ける (resorts.js の names / slopes)。難易度の違い (difficulties) と、圧雪しないコース (groomings) もここで直す
+function withOfficialNames({ names = {}, slopes = {}, difficulties = {}, groomings = {} }, elements) {
   const table = new Map();
   for (const [name, sources] of Object.entries(names)) for (const s of sources) table.set(s, { name });
   for (const [name, ids] of Object.entries(slopes)) for (const s of ids) table.set(s, { name, slope: 'yes' });
+  const snow = new Map(Object.entries(groomings).flatMap(([kind, sources]) => sources.map((s) => [s, kind])));
   return elements.map((el) => {
     const tags = { ...el.tags, ...(difficulties[el.id] && { 'piste:difficulty': difficulties[el.id] }) };
     if (!tags.aerialway && !tags['piste:type']) return el;
     const old = osmName(tags);
     const fix = table.get(el.id) || table.get(old);
+    const grooming = tags['piste:type'] && (snow.get(el.id) || snow.get(fix?.name || old));
+    if (grooming) tags['piste:grooming'] = grooming;
     if (!fix) return { ...el, tags };
     // 元の名前が英語なら、英語名として残す
     const en = tags['name:en'] || (/^[A-Z][\x20-\x7e]+$/.test(old) ? old : '');

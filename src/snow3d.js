@@ -4,6 +4,7 @@
 // カメラを中心にした細かい地面の板を、地図の地形に重ねて、次の模様だけを薄く描く。
 //   圧雪の筋 … コースの線からの距離で決まる縞。圧雪車の 1 回分の幅ごとに、明るさもわずかに変える
 //   凹凸     … 圧雪していない雪の、風でできたゆるい波
+//   非圧雪   … 圧雪しないコースの、ふかふかの起伏と、滑った人の跡 (シュプール)
 //   きらめき … 晴れた日に、見る向きで光ったり消えたりする細かい点
 // 描画は buildings.js が受け持つ。
 // ---------------------------------------------------------------------------
@@ -15,42 +16,60 @@ const snow3d = (() => {
   const SHIFT = 12; // カメラがこれだけ動いたら作り直す (m)
   const WIDTH = 18; // コースの中心線から圧雪の端まで (m)。地図に描く白い帯 (runs-snow) と同じ幅
   const BIN = 64; // コースの線を探すためのマス目 (m)
-  const UNGROOMED = /mogul|backcountry|^no$/;
+  const POWDER = /backcountry|^no$/;
+
+  // 折れ線の角で、筋や滑った跡が折れ曲がらないよう、細かく分けてならす
+  function smooth(line) {
+    let out = [line[0]];
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]];
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 8));
+      for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+    }
+    for (let pass = 0; pass < 6; pass++) {
+      out = out.map((p, i) => (i && i < out.length - 1 ? [0, 1].map((k) => (out[i - 1][k] + p[k] * 2 + out[i + 1][k]) / 4) : p));
+    }
+    return out;
+  }
 
   // features: アプリのコースの線 (GeoJSON) / project: [経度, 緯度] → [東 m, 北 m] / elevationsAt: z14 のタイル座標の並び → 標高
   function create(THREE, features, project, origin, elevationsAt) {
     const bins = new Map();
     for (const f of features) {
-      if (f.properties.kind !== 'run' || f.properties.difficulty === 'park' || UNGROOMED.test(f.properties.grooming)) continue;
-      const pts = f.geometry.coordinates.map((p) => {
+      if (f.properties.kind !== 'run' || f.properties.difficulty === 'park' || f.properties.grooming === 'mogul') continue;
+      const powder = POWDER.test(f.properties.grooming) || f.properties.difficulty === 'freeride';
+      let along = 0; // コースの始まりからの長さ (m)
+      const pts = smooth(f.geometry.coordinates.map((p) => {
         const [x, y] = project(p);
         return [x, -y];
-      });
+      }));
       for (let i = 1; i < pts.length; i++) {
         const [a, b] = [pts[i - 1], pts[i]];
+        const line = { a, b, powder, along };
+        along += Math.hypot(b[0] - a[0], b[1] - a[1]);
         const range = (k) => [Math.floor((Math.min(a[k], b[k]) - WIDTH) / BIN), Math.floor((Math.max(a[k], b[k]) + WIDTH) / BIN)];
         const [[x0, x1], [z0, z1]] = [range(0), range(1)];
         for (let bx = x0; bx <= x1; bx++) {
           for (let bz = z0; bz <= z1; bz++) {
             const key = `${bx},${bz}`;
             if (!bins.has(key)) bins.set(key, []);
-            bins.get(key).push([a, b]);
+            bins.get(key).push(line);
           }
         }
       }
     }
 
-    // 一番近いコースの線からの距離 (進む向きの右が +)。近くに無ければ null
-    function offsetAt(x, z) {
+    // 一番近いコースの、線からの距離 (進む向きの右が +) と、始まりからの長さ。近くに無ければ null
+    function courseAt(x, z) {
       let best = null;
       let near = (WIDTH + STEP) ** 2;
-      for (const [a, b] of bins.get(`${Math.floor(x / BIN)},${Math.floor(z / BIN)}`) || []) {
+      for (const { a, b, powder, along } of bins.get(`${Math.floor(x / BIN)},${Math.floor(z / BIN)}`) || []) {
         const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
         const t = Math.min(1, Math.max(0, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)));
         const d = (x - a[0] - dx * t) ** 2 + (z - a[1] - dz * t) ** 2;
         if (d < near) {
           near = d;
-          best = Math.sqrt(d) * Math.sign(dx * (z - a[1]) - dz * (x - a[0]) || 1);
+          best = { offset: Math.sqrt(d) * Math.sign(dx * (z - a[1]) - dz * (x - a[0]) || 1), along: along + t * Math.hypot(dx, dz), powder };
         }
       }
       return best;
@@ -58,7 +77,7 @@ const snow3d = (() => {
 
     const geometry = new THREE.BufferGeometry();
     const position = new THREE.BufferAttribute(new Float32Array(SIZE * SIZE * 3), 3);
-    const piste = new THREE.BufferAttribute(new Float32Array(SIZE * SIZE * 2), 2); // コースの線からの距離, 圧雪の度合い
+    const piste = new THREE.BufferAttribute(new Float32Array(SIZE * SIZE * 4), 4); // コースの線からの距離, 始まりからの長さ, 圧雪の度合い, 非圧雪の度合い
     geometry.setAttribute('position', position);
     geometry.setAttribute('piste', piste);
     const index = [];
@@ -89,11 +108,11 @@ const snow3d = (() => {
         sparkle: { value: 1 },
       },
       vertexShader: `
-        attribute vec2 piste;
+        attribute vec4 piste;
         uniform float exag;
         uniform vec3 eye;
         varying vec3 vPos;
-        varying vec2 vPiste;
+        varying vec4 vPiste;
         void main() {
           vec3 p = vec3(position.x, position.y * exag, position.z);
           vPos = p;
@@ -111,7 +130,7 @@ const snow3d = (() => {
         uniform float relief;
         uniform float sparkle;
         varying vec3 vPos;
-        varying vec2 vPiste;
+        varying vec4 vPiste;
         ${night3d.GLSL}
         float hash(vec2 p) {
           vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -135,13 +154,17 @@ const snow3d = (() => {
           vec2 g = vPos.xz;
           float footprint = max(length(dFdx(g)), length(dFdy(g))); // 1 画素が地面で何 m か
           float s = vPiste.x;
-          float groomed = vPiste.y * (1.0 - smoothstep(${WIDTH - 10}.0, ${WIDTH - 2}.0, abs(s)));
+          float inside = 1.0 - smoothstep(${WIDTH - 10}.0, ${WIDTH - 2}.0, abs(s));
+          float groomed = vPiste.z * inside;
+          float powder = vPiste.w * inside;
 
           // ゆるい波: 太陽と反対を向いた面が暗くなる
           vec2 slope = vec2(0.0);
           slope += noise(g / 9.0).yz * 0.55;
           slope += noise(g / 3.1 + 17.0).yz * 0.4 * (1.0 - smoothstep(0.4, 1.5, footprint));
           slope += noise(g / 0.9 + 41.0).yz * 0.22 * (1.0 - smoothstep(0.12, 0.45, footprint));
+          // 非圧雪: 積もった雪のふくらみ
+          slope += powder * (noise(g / 4.2 + 71.0).yz * 1.0 + noise(g / 1.7 + 7.0).yz * 1.1 * (1.0 - smoothstep(0.3, 1.0, footprint)));
           // ナイターでは、低い所から横に照らされるので、凹凸がくっきり浮かぶ
           vec3 lamp = lampAt(g);
           float lit = max(lamp.r, max(lamp.g, lamp.b));
@@ -160,6 +183,34 @@ const snow3d = (() => {
           ridge += seam * 0.1 * (1.0 - smoothstep(0.15, 0.5, fs)) + band * 0.035;
           dark += ridge * groomed * (0.75 + 0.35 * relief);
 
+          // 非圧雪: 滑った跡。左右に曲がりながら下りる溝を、幅 3m ごとに 1 本ずつ描く
+          float rim = 0.0;
+          if (powder > 0.01) {
+            vec2 gx = dFdx(g), gy = dFdy(g);
+            float det = gx.x * gy.y - gx.y * gy.x;
+            vec2 right = vec2(dFdx(s) * gy.y - dFdy(s) * gx.y, dFdy(s) * gx.x - dFdx(s) * gy.x) / (abs(det) < 1e-9 ? 1e-9 : det); // コースの右の向き
+            float light = clamp(mix(dot(right, sun), dot(right, from), lit), -1.0, 1.0);
+            for (int i = -2; i <= 2; i++) {
+              float lane = floor(s / 3.0) + float(i);
+              float h1 = hash(vec2(lane, 3.7)), h2 = hash(vec2(lane, 9.1)), h3 = hash(vec2(lane, 5.3));
+              float k = 6.2832 / mix(13.0, 25.0, h1);
+              float swing = mix(0.9, 2.4, h2);
+              float turn = vPiste.y * k + h3 * 6.2832 + 0.7 * sin(vPiste.y * k * 0.23 + h2 * 9.0);
+              float lean = swing * k * cos(turn);
+              float d = (s - (lane + 0.2 + 0.6 * h3) * 3.0 - swing * sin(turn)) / sqrt(1.0 + lean * lean);
+              // スキーは細い溝が 2 本、スノーボードは太い溝が 1 本
+              float board = step(0.6, h1);
+              float e = mix(abs(d) - 0.17, abs(d), board);
+              float w = mix(0.08, 0.2, board);
+              float blur = max(w, footprint * 0.8);
+              float cut = exp(-e * e / (blur * blur)) * w / blur;
+              float wall = -2.0 * e / blur * exp(-e * e / (blur * blur)) * w / blur * mix(sign(d), 1.0, board);
+              float here = smoothstep(0.22, 0.4, noise(vec2(vPiste.y / 90.0, lane * 7.3)).x) * (1.0 - smoothstep(0.35, 1.1, footprint));
+              dark += powder * here * (cut * 0.3 + max(0.0, wall * light) * 0.4) * (0.7 + 0.4 * relief) * (1.0 - 0.3 * lit);
+              rim += powder * here * max(0.0, -wall * light) * 0.7;
+            }
+          }
+
           // きらめき: 画面で 2 画素ほどになる大きさのマスごとに、光る向きを変える
           float grain = min(length(dFdx(g)), length(dFdy(g)));
           float cell = exp2(ceil(log2(max(grain * 2.0, 0.01))));
@@ -168,6 +219,7 @@ const snow3d = (() => {
           vec3 view = normalize(eye - vPos);
           float glint = step(0.994, h) * pow(0.5 + 0.5 * sin(h * 9000.0 + dot(view, vec3(61.0, 37.0, 83.0))), 6.0);
           float bright = glint * min(1.0, sparkle * (1.0 + 4.0 * lit)) * (1.0 - smoothstep(25.0, 60.0, dist));
+          bright = min(1.0, bright + rim * (1.0 - lit));
 
           float a = clamp(dark, 0.0, 0.45) * fade * (1.0 - bright);
           gl_FragColor = vec4(shade * a + vec3(bright * fade), a + bright * fade);
@@ -201,13 +253,16 @@ const snow3d = (() => {
       center = [cx, cz];
       ready = !ground.some((h) => h == null);
       if (!ready) return;
-      const offsets = points.map(([x, z]) => offsetAt(x, z));
+      const courses = points.map(([x, z]) => courseAt(x, z));
       points.forEach(([x, z], i) => {
         position.setXYZ(i, x, ground[i], z);
         // となりの点と急に変わる所 (コースの合流など) では、縞が乱れるので描かない
-        const s = offsets[i];
-        const steady = s != null && [-1, 1, -SIZE, SIZE].every((d) => offsets[i + d] == null || Math.abs(offsets[i + d] - s) < STEP * 1.1);
-        piste.setXY(i, s ?? WIDTH, steady ? 1 : 0);
+        const here = courses[i];
+        const steady = here && [-1, 1, -SIZE, SIZE].every((d) => {
+          const next = courses[i + d];
+          return next && Math.abs(next.offset - here.offset) < STEP * 1.1 && Math.abs(next.along - here.along) < STEP * 3;
+        });
+        piste.setXYZW(i, here?.offset ?? WIDTH, here?.along ?? 0, steady && !here.powder ? 1 : 0, steady && here.powder ? 1 : 0);
       });
       position.needsUpdate = piste.needsUpdate = true;
       map.triggerRepaint();
