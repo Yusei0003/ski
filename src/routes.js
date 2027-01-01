@@ -4,7 +4,9 @@
 //   const network = await buildRunNetwork(features, elevations);
 //   network.routesFor('白馬八方尾根スキー場')  … そのスキー場の「頂上から麓まで」 (種類ごとに最大3本)
 //   network.routeThrough(run)                … 指定したコースを通る「頂上から麓まで」。つながらなければ null
-// 結果: { coords, length, parts: [{ name, difficulty, area, from, to }], top, bottom }  (from / to はスタートからの距離 m)
+//   network.lineOf(run)                      … コースの線を、滑る向きの地点の並び { start, steps } にする。forksOn に渡す。できなければ null
+//   network.forksOn(line, toBase)            … 滑る途中の分岐。forksOn の説明を参照
+// 結果: { coords, length, parts: [{ name, difficulty, area, from, to }], top, bottom, line }  (from / to はスタートからの距離 m)
 window.buildRunNetwork = async function (features, elevations) {
   const LINK_MAX = 80; // 線どうしがつながっていない所を、この距離 (m) までは隣のコースへ渡れるとみなす
   const MIN_DROP = 150; // これより標高差 (m) が小さいスキー場では「頂上から麓まで」を出さない
@@ -78,14 +80,19 @@ window.buildRunNetwork = async function (features, elevations) {
     for (const [from, to, along] of [[a, b, forward], [b, a, !forward]]) {
       const rise = nodes[to].h - nodes[from].h;
       if (rise > (along ? Math.max(6, length * 0.12) : Math.max(1.5, length * 0.06))) continue;
-      nodes[from].out.push({ to, length, rise: Math.max(0, rise), props });
+      nodes[from].out.push({ to, length, rise: Math.max(0, rise), props, back: !along });
     }
   };
+  const between = new Map(); // コースの線の、となり合う 2 点の間に足した地点
   for (const way of ways) {
     const ids = [];
     way.ids.forEach((id, i) => {
       ids.push(id);
-      way.cuts.filter((c) => c.i === i).sort((a, b) => a.t - b.t).forEach((c) => ids.push(c.id));
+      const cuts = way.cuts.filter((c) => c.i === i).sort((a, b) => a.t - b.t).map((c) => c.id);
+      if (!cuts.length) return;
+      ids.push(...cuts);
+      between.set(`${id},${way.ids[i + 1]}`, cuts);
+      between.set(`${way.ids[i + 1]},${id}`, cuts.slice().reverse());
     });
     way.allIds = ids;
     const forward = nodes[ids[0]].h >= nodes[ids.at(-1)].h;
@@ -172,7 +179,7 @@ window.buildRunNetwork = async function (features, elevations) {
       } else if (last && last.name === props.name && last.difficulty === props.difficulty) last.to = d;
       else parts.push({ name: props.name, difficulty: props.difficulty, area: props.area, from: last ? from : 0, to: d });
     }
-    return { coords, length: d, parts, connections, top: nodes[start].h, bottom: nodes[steps.at(-1).id].h };
+    return { coords, length: d, parts, connections, top: nodes[start].h, bottom: nodes[steps.at(-1).id].h, line: { start, steps } };
   }
 
   const areaNodes = new Map();
@@ -251,16 +258,11 @@ window.buildRunNetwork = async function (features, elevations) {
     const head = ids[0];
     const tail = ids.at(-1);
     const up = search(head, style, true);
-    const down = search(tail, style);
-    const pick = (found, sign, from) => {
-      const all = [...found.cost.keys()];
-      const best = Math.max(...all.map((id) => sign * (nodes[id].h - nodes[from].h)));
-      return all
-        .filter((id) => sign * (nodes[id].h - nodes[from].h) >= best * 0.95)
-        .sort((a, b) => found.cost.get(a) - sign * nodes[a].h * 20 - (found.cost.get(b) - sign * nodes[b].h * 20))[0];
-    };
-    const start = pick(up, 1, head);
-    const goal = pick(down, -1, tail);
+    const all = [...up.cost.keys()];
+    const best = Math.max(...all.map((id) => nodes[id].h - nodes[head].h));
+    const start = all
+      .filter((id) => nodes[id].h - nodes[head].h >= best * 0.95)
+      .sort((a, b) => up.cost.get(a) - nodes[a].h * 20 - (up.cost.get(b) - nodes[b].h * 20))[0];
     // 上の区間は逆向きに探しているので、出発点から順にたどり直す
     const steps = [];
     for (let id = start; id !== head; ) {
@@ -269,11 +271,151 @@ window.buildRunNetwork = async function (features, elevations) {
       id = from;
     }
     for (let i = 1; i < ids.length; i++) steps.push({ id: ids[i], props: run });
-    steps.push(...trace(down, tail, goal));
+    steps.push(...toBottom(tail));
     return steps.length ? toRoute(start, steps) : null;
+  }
+
+  // ------------------------------------------------------------------ 分岐
+
+  function lineOf(run) {
+    const ids = run.coords.map((p) => nodeOf.get(keyOf(p)));
+    if (ids.length < 2 || ids.some((id) => id == null || nodes[id].h == null)) return null;
+    if (nodes[ids[0]].h < nodes[ids.at(-1)].h) ids.reverse();
+    const all = ids.flatMap((id, i) => [id, ...(between.get(`${id},${ids[i + 1]}`) || [])]);
+    return { start: all[0], steps: all.slice(1).map((id) => ({ id, props: run })) };
+  }
+
+  const SKIP_START = 30; // 滑り始めてすぐの分岐は出さない (滑るコースを選んだばかりなので)
+  const SAME_FORK = 40; // これより近い分岐は、1 か所にまとめる (m)
+  const MIN_BRANCH = 80; // これより短い枝は、分岐とみなさない (m)
+  const MAX_TURN = 135; // 来た道へ戻るような枝は出さない (度)
+
+  const bearingOf = (a, b) => (Math.atan2((b[0] - a[0]) * Math.cos((a[1] * Math.PI) / 180), b[1] - a[1]) * 180) / Math.PI;
+  const turnOf = (from, to) => ((to - from + 540) % 360) - 180;
+
+  // 地点の並び ids の i 番目から、m 進んだ所 (負なら戻った所) のおおよその位置
+  function pointAlong(ids, i, m) {
+    const side = Math.sign(m);
+    let left = Math.abs(m);
+    for (let k = i; ids[k + side] != null; k += side) {
+      const [a, b] = [nodes[ids[k]].p, nodes[ids[k + side]].p];
+      const len = distance(a, b);
+      if (len >= left) return [0, 1].map((c) => a[c] + ((b[c] - a[c]) * left) / len);
+      left -= len;
+    }
+    return nodes[ids[m > 0 ? ids.length - 1 : 0]].p;
+  }
+
+  // 枝の先を、そのコースの終わりまでたどる。元の線 (rest) に戻ったら、そこで終える
+  function follow(from, first, rest) {
+    const steps = [];
+    const seen = new Set([from]);
+    let length = 0;
+    let course = null; // 進んでいるコース
+    let e = first[0];
+    for (let n = 1; e; n++) {
+      steps.push({ id: e.to, props: e.props });
+      seen.add(e.to);
+      length += e.length;
+      course = e.props || course;
+      if (rest.has(e.to) && steps.length > 1) break;
+      if (n < first.length) {
+        e = first[n];
+        continue;
+      }
+      const ways = nodes[e.to].out.filter((o) => !seen.has(o.to) && !o.back);
+      let next = ways.find((o) => o.props === course) || (course?.name && ways.find((o) => o.props?.name === course.name && o.props.area === course.area));
+      if (!next && length < 150) {
+        // 短い連絡路だけで終わらないよう、いちばんまっすぐな先へ進む
+        const ids = [from, ...steps.map((s) => s.id)];
+        const heading = bearingOf(pointAlong(ids, ids.length - 1, -25), nodes[e.to].p);
+        const turn = (o) => Math.abs(turnOf(heading, bearingOf(nodes[e.to].p, nodes[o.to].p)));
+        next = ways.filter((o) => o.props && turn(o) < 100).sort((a, b) => turn(a) - turn(b))[0];
+      }
+      e = next;
+    }
+    return { steps, length };
+  }
+
+  // line を滑る途中と終わりにある分岐。上から順に
+  //   [{ at: スタートからの距離 m, end: 終わりか, options: [{ angle: 進む向きから見た角度 (右が +), stay: 今のコースのままか, name, difficulty, route: () => 道のり }] }]
+  // toBase: 分かれた先も、コースの終わりで止まらず麓まで続ける
+  function forksOn(line, toBase = false) {
+    const ids = [line.start, ...line.steps.map((s) => s.id)];
+    const at = [0];
+    for (let i = 1; i < ids.length; i++) at.push(at[i - 1] + distance(nodes[ids[i - 1]].p, nodes[ids[i]].p));
+    const mine = new Map(ids.map((id, i) => [id, i]));
+    const last = ids.length - 1;
+    const found = [];
+    for (let i = 1; i <= last; i++) {
+      if (at[i] < SKIP_START) continue;
+      const here = ids[i];
+      const heading = bearingOf(pointAlong(ids, i, -30), nodes[here].p);
+      const rest = new Set(ids.slice(i + 1));
+      for (const e of nodes[here].out) {
+        if (mine.has(e.to) || e.back) continue;
+        // 線がつながっていない所を渡るときは、渡った先のコースごとに分ける
+        const starts = e.props ? [[e]] : nodes[e.to].out.filter((o) => o.props && !o.back && !mine.has(o.to)).map((o) => [e, o]);
+        for (const first of starts) {
+          const branch = follow(here, first, rest);
+          const end = branch.steps.at(-1).id;
+          if (branch.length < MIN_BRANCH || nodes[end].h > nodes[here].h) continue;
+          const angle = turnOf(heading, bearingOf(nodes[here].p, pointAlong([here, ...branch.steps.map((s) => s.id)], 0, 40)));
+          if (Math.abs(angle) > MAX_TURN) continue;
+          // 名前は、少し滑ってわかる長さのあるコースのもの
+          let d = 0;
+          let from = here;
+          const spans = new Map();
+          for (const s of branch.steps) {
+            d = distance(nodes[from].p, nodes[s.id].p);
+            from = s.id;
+            if (s.props) spans.set(s.props, (spans.get(s.props) || 0) + d);
+          }
+          const props = [...spans].find(([, m]) => m >= 60)?.[0] || [...spans.keys()][0];
+          const back = rest.has(end) ? line.steps.slice(mine.get(end)) : [];
+          const route = () => {
+            let steps = [...line.steps.slice(0, i), ...branch.steps, ...back];
+            if (toBase && !back.length) steps = [...steps, ...toBottom(end)];
+            return toRoute(line.start, steps);
+          };
+          found.push({ i, at: at[i], angle, name: props.name, difficulty: props.difficulty, area: props.area, length: branch.length, route });
+        }
+      }
+    }
+
+    const forks = [];
+    for (const o of found) {
+      const group = forks.at(-1);
+      if (group && o.at - group.at <= SAME_FORK) {
+        // 同じコースへ入る口が並んでいるときは、手前の 1 つだけ
+        if (!group.options.some((p) => p.name === o.name && p.difficulty === o.difficulty && Math.abs(p.angle - o.angle) < 60)) group.options.push(o);
+      } else forks.push({ at: o.at, i: o.i, options: [o] });
+    }
+    for (const fork of forks) {
+      fork.options = fork.options.sort((a, b) => b.length - a.length).slice(0, 3);
+      fork.end = at[last] - fork.at < 1;
+      if (!fork.end) {
+        const heading = bearingOf(pointAlong(ids, fork.i, -30), nodes[ids[fork.i]].p);
+        fork.options.push({ stay: true, angle: turnOf(heading, bearingOf(nodes[ids[fork.i]].p, pointAlong(ids, fork.i, 40))) });
+      }
+      fork.options.sort((a, b) => a.angle - b.angle);
+    }
+    return forks;
+  }
+
+  // 今の地点から、通りやすい道で麓まで
+  function toBottom(from) {
+    const found = search(from, STYLES[1]);
+    const all = [...found.cost.keys()];
+    const low = Math.min(...all.map((id) => nodes[id].h));
+    const drop = nodes[from].h - low;
+    const goal = all
+      .filter((id) => nodes[from].h - nodes[id].h >= drop * 0.95)
+      .sort((a, b) => found.cost.get(a) + nodes[a].h * 20 - (found.cost.get(b) + nodes[b].h * 20))[0];
+    return trace(found, from, goal);
   }
 
   // 一覧の区間表示にも、経路計算で取得済みの標高を使う。
   const elevation = (p) => nodes[nodeOf.get(keyOf(p))]?.h;
-  return { routesFor, routeThrough, elevation };
+  return { routesFor, routeThrough, lineOf, forksOn, elevation };
 };

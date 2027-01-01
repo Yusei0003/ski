@@ -337,6 +337,69 @@ body.free-look #flight-hud { display: flex; }
 #flight-hud button:disabled { opacity: 0.45; background: rgba(255, 255, 255, 0.92); }
 #hud-speed { min-width: 34px; text-align: center; color: #fff; font-size: 13px; font-weight: bold; font-variant-numeric: tabular-nums; }
 
+/* 分岐で進む方向を選ぶ矢印。表示を消している間も出す */
+#fork {
+  position: absolute;
+  left: 50%;
+  bottom: 170px;
+  z-index: 3;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 16px);
+  text-align: center;
+}
+#fork[hidden] { display: none; }
+#fork-title {
+  display: inline-block;
+  margin: 0 0 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(20, 30, 45, 0.78);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#fork-options { display: flex; justify-content: center; gap: 8px; }
+#fork button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 84px;
+  max-width: 130px;
+  min-height: 78px;
+  padding: 6px 8px;
+  border: 2px solid rgba(20, 30, 45, 0.35);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.9);
+  color: #1d2733;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#fork button b { font-size: 28px; line-height: 1; font-family: system-ui, sans-serif; font-variant-emoji: text; }
+#fork button span {
+  font-size: 12px;
+  font-weight: bold;
+  line-height: 1.25;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+#fork button small { padding: 0 6px; border-radius: 999px; color: #fff; font-size: 10px; line-height: 1.5; }
+#fork button small:empty { display: none; }
+#fork button[aria-pressed='true'] { background: #ffd54f; border-color: #b77900; }
+
+@media (min-width: 601px) {
+  #fork { left: calc(50% + 162px); max-width: calc(100% - 340px); }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  #fork { left: 50%; bottom: 62px; max-width: calc(100% - 16px); }
+  #fork button { min-height: 62px; padding: 4px 8px; gap: 1px; }
+  #fork button b { font-size: 22px; }
+}
+
 /* 写真と比べる */
 .wide-btn { width: 100%; font-weight: bold; }
 #install-button { background: var(--accent); border-color: var(--accent); color: #fff; }

@@ -1504,7 +1504,7 @@ function routeItem(route, name, area) {
     .filter(Boolean).map((d) => `${d.label}区間あり・${Math.round(d.length)}m`).join(' / ') || '難易度不明';
   const style = route.style === 'easy' && !onlyEasy ? '候補内でやさしめ' : route.label;
   if (route.label) name = name.replace(route.label, style);
-  return { kind: 'run', isRoute: true, area, name, difficulty: '', color: hardest?.color || UNKNOWN_DIFFICULTY.color,
+  return { kind: 'run', isRoute: true, area, name, difficulty: '', color: hardest?.color || UNKNOWN_DIFFICULTY.color, line: route.line,
     coords: route.coords, connections: route.connections, length: route.length, parts: route.parts, style, warning, drop: route.top - route.bottom };
 }
 
@@ -2032,7 +2032,7 @@ function renderInfo(item) {
   const isLift = item.kind === 'lift';
   const diff = DIFFICULTY[item.difficulty] || UNKNOWN_DIFFICULTY;
   const badge = item.isRoute
-    ? '<span class="badge" style="background:#1565c0">🏔 ロング</span>'
+    ? `<span class="badge" style="background:#1565c0">${item.picked ? '⛷ 選んだ道' : '🏔 ロング'}</span>`
     : isLift
     ? `<span class="badge" style="background:#ffd400;color:#222">${escapeHtml(LIFT_TYPES[item.liftType] || 'リフト')}</span>`
     : `<span class="badge" style="background:${diff.color}">${diff.label}</span>`;
@@ -2067,7 +2067,7 @@ function renderInfo(item) {
     ${item.isRoute ? `<ol class="courses">${courseNames(item.parts).map((c) => `<li><i style="background:${c.color}"></i>${escapeHtml(c.name)}</li>`).join('')}</ol>` : ''}
     <dl class="stats">${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl>
     ${a ? profileSvg(a, isLift ? '#d4a800' : diff.color === '#111111' ? '#333' : diff.color) : ''}
-    <button class="go">${isLift ? '🚡 乗ってみる' : item.isRoute ? '⛷ 頂上から滑る' : '⛷ このコースを滑る'}</button>
+    <button class="go">${isLift ? '🚡 乗ってみる' : item.picked ? '⛷ この道をもう一度滑る' : item.isRoute ? '⛷ 頂上から滑る' : '⛷ このコースを滑る'}</button>
     ${via ? `<button class="go-via">🏔 頂上から麓まで滑る(このコース経由・${formatLength(via.length)})<br>${escapeHtml(via.warning)}</button>` : ''}
     <p class="note">標高・斜度は国土地理院の標高データ(約10mメッシュ)からの推定値。コース情報は OpenStreetMap。</p>
     <div class="info-progress"><div id="info-progress-bar"></div></div>`;
@@ -2123,17 +2123,7 @@ async function ensureAnalysis(item) {
     duration: 650,
     maxZoom: 15.5,
   });
-  // 画面の地形は、引いているときや読み込みの途中では粗くて標高がずれるので、元の標高データから計算する
-  if (!item.analysis) {
-    const key = (p) => p.join();
-    const path = makePathSampler(item.coords);
-    const n = Math.max(2, Math.min(400, Math.ceil(path.total / 20) + 1)); // analyzePath と同じ間隔
-    const points = [item.coords[0], item.coords.at(-1)];
-    for (let i = 0; i < n; i++) points.push(path.at((path.total * i) / (n - 1)));
-    const heights = await buildings3d.elevations(points);
-    const table = new Map(points.map((p, i) => [key(p), heights[i]]));
-    item.analysis = analyzePath(item, (p) => table.get(key(p)) ?? null);
-  }
+  if (!item.analysis) await analyzeFromData(item);
   // 標高データが読めなかったときは、画面の地形から計算する (読み込みが間に合わないことがあるので、数回待ち直す)
   for (let attempt = 0; attempt < 4 && !item.analysis; attempt++) {
     await waitForIdle(attempt === 0 ? 6000 : 5000);
@@ -2141,6 +2131,18 @@ async function ensureAnalysis(item) {
   }
   item.analyzed = true;
   return item.analysis;
+}
+
+// 画面の地形は、引いているときや読み込みの途中では粗くて標高がずれるので、元の標高データから計算する
+async function analyzeFromData(item) {
+  const key = (p) => p.join();
+  const path = makePathSampler(item.coords);
+  const n = Math.max(2, Math.min(400, Math.ceil(path.total / 20) + 1)); // analyzePath と同じ間隔
+  const points = [item.coords[0], item.coords.at(-1)];
+  for (let i = 0; i < n; i++) points.push(path.at((path.total * i) / (n - 1)));
+  const heights = await buildings3d.elevations(points);
+  const table = new Map(points.map((p, i) => [key(p), heights[i]]));
+  item.analysis = analyzePath(item, (p) => table.get(key(p)) ?? null);
 }
 
 function setHighlight(coords, connections = []) {
@@ -2176,6 +2178,7 @@ function stopTour(restore = false) {
   cancelAnimationFrame(tour.frame);
   const wasPath = tour.kind === 'path';
   tour = null;
+  hideFork();
   buildings3d.setRide(null);
   if (wasPath) {
     setFreeLook(false);
@@ -2232,16 +2235,29 @@ async function startPathTour(item, from = 0, demo = false) {
   refreshStatus();
   startup.show(isLift ? '乗車の準備中…' : '滑走の準備中…');
 
-  const analysis = item.analysis || (await ensureAnalysis(item));
+  let analysis = item.analysis || (await ensureAnalysis(item));
   if (!tour || tour.token !== token) return;
   startup.show('');
   if (selected === item) renderInfo(item);
   const coords = analysis ? analysis.coords : item.coords;
 
-  const path = makePathSampler(coords);
+  let path = makePathSampler(coords);
   const isPark = item.difficulty === 'park';
   const baseSpeed = isLift ? 12 : isPark ? 10 : item.isRoute ? 26 : 18; // [m/s] パークのほかは実際より速め (頂上から麓までは長いのでさらに速く)
-  const hop = isLift ? null : buildings3d.hopAlong(path); // キッカーで飛ぶ高さ
+  let hop = isLift ? null : buildings3d.hopAlong(path); // キッカーで飛ぶ高さ
+  // 分岐で選んだ道に切り替える。分岐までは同じ線なので、今の位置 (d) はそのまま使える
+  const forks = isLift || isPark || demo ? null : forkGuide(item, (next) => {
+    if (tour?.token !== token) return; // 標高を読んでいる間に、滑走を終えた
+    item = selected = next;
+    analysis = next.analysis;
+    path = makePathSampler(analysis ? analysis.coords : next.coords);
+    hop = buildings3d.hopAlong(path);
+    lag = 0;
+    setHighlight(next.coords, next.connections);
+    renderInfo(next);
+    setInfoMinimized(true);
+    refreshStatus();
+  });
   tour.kind = 'path';
   tour.isLift = isLift;
   tour.paused = false;
@@ -2294,6 +2310,7 @@ async function startPathTour(item, from = 0, demo = false) {
       const speed = baseSpeed * Number(speedInput.value);
       d += (demo ? Math.min(speed, (path.total - d) / Math.max(0.1, 30 - elapsed + dt)) : speed) * dt;
     }
+    if (forks) d = forks.update(d, baseSpeed * Number(speedInput.value));
     updateProfileMarker(item, Math.min(d, path.total));
 
     if (demo ? elapsed >= 30 : d >= path.total) {
@@ -2350,6 +2367,152 @@ async function startPathTour(item, from = 0, demo = false) {
   };
   tour.frame = requestAnimationFrame(step);
 }
+
+// ---------------------------------------------------------------------------
+// 分岐 (滑っている途中で、押した矢印の方のコースへ進む)
+// ---------------------------------------------------------------------------
+
+// 向きの矢印。左へ曲がる順。となりの選択肢と同じ矢印にならないよう、順番を保って選ぶ
+const FORK_ARROWS = ['⬅', '↖', '⬆', '↗', '➡'];
+const FORK_TURNS = ['左へ', '左ななめへ', 'まっすぐ', '右ななめへ', '右へ'];
+function forkArrows(angles) {
+  const natural = angles.map((a) => (Math.abs(a) < 20 ? 2 : a < -65 ? 0 : a < 0 ? 1 : a > 65 ? 4 : 3));
+  let best = null;
+  const walk = (picked, cost) => {
+    const i = picked.length;
+    if (i === angles.length) {
+      if (!best || cost < best.cost) best = { picked, cost };
+      return;
+    }
+    for (let k = i ? picked[i - 1] + 1 : 0; k <= FORK_ARROWS.length - (angles.length - i); k++) walk([...picked, k], cost + (k - natural[i]) ** 2);
+  };
+  walk([], 0);
+  return best.picked;
+}
+
+// 滑走中の分岐の案内。update(進んだ距離 m, 速さ m/秒) を毎フレーム呼ぶ。返り値は進んでよい距離
+function forkGuide(start, go) {
+  const LEAD = 8; // 分岐の何秒前から矢印を出すか
+  const toBase = !!start.isRoute && !start.picked; // 「頂上から麓まで」は、分かれた先も麓まで続ける
+  let list = null; // これから通る分岐。コースのつながりの計算が終わるまで null
+  let fork = null; // 矢印を出している分岐
+  let waiting = false; // 選んだ道の標高を読んでいる
+
+  const forksOf = (item) => {
+    const line = item.line || current.network.lineOf(item);
+    return line ? current.network.forksOn(line, toBase) : [];
+  };
+
+  function open(next, item) {
+    fork = next;
+    fork.stay = { item, after: list.filter((f) => f !== next) };
+    fork.chosen = fork.options.find((o) => o.stay) || null;
+    showFork(fork, choose);
+  }
+
+  async function choose(option) {
+    const at = fork;
+    const undo = at.end && at.chosen === option; // コースの終わりでは、もう一度押すと取り消し
+    at.chosen = undo ? null : option;
+    markFork(at);
+    if (undo || option.stay) {
+      waiting = false;
+      list = at.stay.after;
+      go(at.stay.item);
+      return;
+    }
+    waiting = true;
+    if (!option.item) {
+      const route = option.route();
+      const names = courseNames(route.parts.filter((p) => p.name)).map((c) => c.name);
+      const title = names.length > 3 ? [names[0], '…', ...names.slice(-2)] : names;
+      option.item = { ...routeItem(route, title.join(' → ') || '選んだ道', start.area), picked: true };
+      // 標高が読めないときも、線だけで進めるようにする
+      option.ready = Promise.race([analyzeFromData(option.item), new Promise((resolve) => setTimeout(resolve, 5000))])
+        .catch(() => {})
+        .then(() => (option.item.analyzed = true));
+    }
+    await option.ready;
+    if (fork !== at || at.chosen !== option) return; // 待っている間に、ほかの道を選び直した・終えた
+    waiting = false;
+    list = forksOf(option.item).filter((f) => f.at > at.at + 45);
+    go(option.item);
+  }
+
+  return {
+    update(d, speed) {
+      if (!list) {
+        if (!current.network) return d;
+        list = forksOf(selected);
+      }
+      if (fork) {
+        if (waiting) return Math.min(d, fork.at - 0.5); // 標高を読み終えるまで、分岐の手前で待つ
+        if (d < fork.at - (fork.end ? 1 : 0)) {
+          tellFork(fork, fork.at - d);
+          return d;
+        }
+        fork = null;
+        hideFork();
+      }
+      const next = list.find((f) => f.at > d + 2);
+      if (next && next.at - d < Math.min(400, Math.max(120, speed * LEAD)) && $('fork-toggle').checked) {
+        open(next, selected);
+        tellFork(next, next.at - d);
+      }
+      return d;
+    },
+  };
+}
+
+function showFork(fork, choose) {
+  const box = $('fork');
+  const buttons = $('fork-options');
+  buttons.innerHTML = '';
+  const arrows = forkArrows(fork.options.map((o) => o.angle));
+  fork.options.forEach((o, i) => {
+    const level = DIFFICULTY[o.difficulty] || UNKNOWN_DIFFICULTY;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.innerHTML = '<b aria-hidden="true"></b><span></span><small></small>';
+    button.children[0].textContent = FORK_ARROWS[arrows[i]];
+    button.children[1].textContent = o.stay ? 'このまま' : partName(o);
+    if (!o.stay) {
+      button.children[2].textContent = level.label;
+      button.children[2].style.background = level.color;
+    }
+    button.title = `${i + 1} キー`;
+    button.setAttribute('aria-label', `${FORK_TURNS[arrows[i]]}: ${o.stay ? '今のコースのまま' : `${partName(o)}(${level.label})`}`);
+    button.addEventListener('click', () => choose(o));
+    o.button = button;
+    buttons.append(button);
+  });
+  markFork(fork);
+  box.hidden = false;
+  // 操作ボタンのすぐ上に出す。操作ボタンは自動で消えるので、見えているうちに高さを覚えておく
+  const hud = $('flight-hud').getBoundingClientRect();
+  if (hud.height) box.style.bottom = `${Math.round(window.innerHeight - hud.top + 10)}px`;
+}
+function markFork(fork) {
+  for (const o of fork.options) o.button.setAttribute('aria-pressed', String(fork.chosen === o));
+}
+function tellFork(fork, left) {
+  const m = `${Math.ceil(left / 10) * 10}m`;
+  const picked = fork.chosen && !fork.chosen.stay;
+  const text = picked ? `${m}先で「${partName(fork.chosen)}」へ` : fork.end ? `コースの終わりまで ${m}　押すと続けて滑る` : `分岐まで ${m}`;
+  if ($('fork-title').textContent !== text) $('fork-title').textContent = text;
+}
+function hideFork() {
+  $('fork').hidden = true;
+}
+window.addEventListener('keydown', (e) => {
+  if ($('fork').hidden || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return;
+  const n = /^(?:Digit|Numpad)([1-4])$/.exec(e.code)?.[1];
+  if (n) $('fork-options').children[n - 1]?.click();
+});
+window.addEventListener('resize', () => ($('fork').style.bottom = '')); // 覚えた高さは、画面の向きが変わると合わない
+$('fork-toggle').addEventListener('change', () => {
+  if (!$('fork-toggle').checked) hideFork();
+});
 
 // ---------------------------------------------------------------------------
 // 表示を消す (パネル・ボタン・名前・コースとリフトの線を隠して景色だけにする。地図の出典 ⓘ は残す)
@@ -2411,7 +2574,7 @@ for (const id of ['hide-ui', 'hide-ui-map']) $(id).addEventListener('click', () 
 // 消している間は、画面のどこをタップしても表示を戻す。なぞって見回したとき (指が動いたとき) は戻さない。
 // スマホでは、指がわずかに動いただけで click が届かないことがあるので、指を離したことを直接見る
 {
-  const isCredit = (e) => e.target.closest?.('.maplibregl-ctrl-attrib'); // 地図の出典は、消している間も押せる
+  const isCredit = (e) => e.target.closest?.('.maplibregl-ctrl-attrib, #fork'); // 地図の出典と分岐の矢印は、消している間も押せる
   let down = null; // 押し始めた所。2 本指のときは null
   let dragged = false;
   let restored = false; // 今のタップで表示を戻した
