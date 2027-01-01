@@ -38,6 +38,7 @@ const startup = (() => {
     'src/osm-query.js',
     'src/routes.js',
     'src/atmosphere.js',
+    'src/ground.js',
     'src/night3d.js',
     'src/app.js',
     'src/lifts3d.js',

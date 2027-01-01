@@ -93,6 +93,11 @@
   - コース・リフト・建物の上には立てない。画面の動きが重いときは、表示する範囲を自動で狭める(下の「動きの軽さ」)
 - **白馬のコース名**:7 つのスキー場とも、公式のコースマップと形・位置・長さを照らし合わせて名前を付けた(`src/resorts.js` の `names` と `splits`)。公式のマップにも名前の無い連絡路などは「名称なし」のまま
 - **ほかのスキーヤーとスノーボーダー**:冬のゲレンデを、近く(約500m以内)で最大90人がターンしながら滑る(`src/skiers3d.js`)。吹雪の日は減り、夜はナイターのコースだけ。人数や滑り方は実際の混みぐあいではなく、景色の大きさを伝えるための飾り。パネルの「⛷ 人あり / 🏔 人なし」か、滑走中・乗車中の ⛷ ボタンで、いつでも切り替えられる(選んだほうを覚えておく)
+- **冬の地形**:冬は、雪で変わった地形にする(`src/ground.js`)。沢やくぼ地には雪が溜まり、尾根や風上は薄くなって、夏より起伏がゆるやかになる。夏に切り替えると元の地形に戻る
+  - 浅いくぼみを埋め、出っ張りを薄くする。北西の季節風で、風下に雪が溜まり、風上は削れる。森の中では風を弱める(森林限界の標高は `src/resorts.js` の `treeline`。おおよその値)
+  - 強さは、積雪の測量(防災科学技術研究所のニセコアンヌプリの測量図、西原・中津川 2013、鳥谷部ほか 2010)に合わせて求め、見て分かるように 2 倍にしている(`ground.js` の `BOOST`)。実際の積雪の深さではない
+  - どこにも一様に積もる分は、形が変わらないので足していない。圧雪するコースは、横の傾きも少し平らにする
+  - 木・建物・リフト・パーク・人・照明も、冬は雪面の高さに置く。コースの標高や斜度の数字は、元の標高データのまま
 - **蔵王の樹氷(スノーモンスター)**:冬の蔵王温泉では、標高約1,310mから上のアオモリトドマツを樹氷に置き換える(1,390mより上は全部)。近くは立体、遠くは同じ形を写した絵で、朝・昼・夕方の光が当たる(`src/juhyo3d.js`、標高と風向きは `src/resorts.js` の `juhyo`)
   - 立つ場所と木の高さは樹高のデータどおり。1つずつの形は計算で作ったもので、実際のものではない。季節の進み方(見頃は1月下旬から3月中旬ごろ)や、枯れた木が増えていることは表していない
   - 4月でも木が雪をかぶっていて衛星画像では針葉樹と見分けられないため、樹高のデータを作るときに、標高1,300〜1,400mから上はアオモリトドマツとして扱う(`scripts/build-tree-data.py` の `FIRS`)
@@ -163,7 +168,7 @@ GitHub Pages(Settings → Pages → Branch を選択)でそのまま公開する
 | 場所 | 中身 |
 |---|---|
 | `index.html` | アプリの入口 |
-| `src/` | プログラムと見た目(`app.js` 地図と操作、`buildings.js` 建物、`lifts3d.js` リフト、`carriers3d.js` いすとゴンドラ、`atmosphere.js` 季節・時間帯・天気、`snow3d.js` 雪面、`effects3d.js` 霧と光、`night3d.js` 夜の明かり、`stars3d.js` 星空、`skiers3d.js` 滑る人、`trees3d.js` 木、`speed.js` 画質の自動調整、`landmarks3d.js` 有名な山、`compare.js` 写真と比べる、`routes.js` 頂上から麓までの道のり探し、`resorts.js` エリアの設定、`parks.js` スノーパークの場所とアイテム、`park3d.js` スノーパークの立体、`osm-query.js` データの問い合わせ、`style.css`、`app.webmanifest` と `icons/` ホーム画面用のアイコン) |
+| `src/` | プログラムと見た目(`app.js` 地図と操作、`ground.js` 地面の高さと冬の地形、`buildings.js` 建物、`lifts3d.js` リフト、`carriers3d.js` いすとゴンドラ、`atmosphere.js` 季節・時間帯・天気、`snow3d.js` 雪面、`effects3d.js` 霧と光、`night3d.js` 夜の明かり、`stars3d.js` 星空、`skiers3d.js` 滑る人、`trees3d.js` 木、`speed.js` 画質の自動調整、`landmarks3d.js` 有名な山、`compare.js` 写真と比べる、`routes.js` 頂上から麓までの道のり探し、`resorts.js` エリアの設定、`parks.js` スノーパークの場所とアイテム、`park3d.js` スノーパークの立体、`osm-query.js` データの問い合わせ、`style.css`、`app.webmanifest` と `icons/` ホーム画面用のアイコン) |
 | `data/` | コース・リフト・建物のデータ(自動更新)と、木のデータ(`<エリアID>-trees.js`、手動更新)、ナイター照明の柱の位置(`lamps.js`、手動更新) |
 | `docs/` | この説明と、確認用の画面(`docs/screenshots/`) |
 | `scripts/`・`.github/` | データの自動更新と画面の撮影 |
@@ -178,7 +183,7 @@ GitHub Pages(Settings → Pages → Branch を選択)でそのまま公開する
 | 用途 | 出典 |
 |---|---|
 | 3D地図エンジン | [MapLibre GL JS](https://maplibre.org/) 5.24.0 |
-| 標高(地形) | [国土地理院 標高タイル (dem_png)](https://maps.gsi.go.jp/development/ichiran.html)。ブラウザ内でMapLibre用の形式に変換 |
+| 標高(地形) | [国土地理院 標高タイル (dem_png)](https://maps.gsi.go.jp/development/ichiran.html)。ブラウザ内でMapLibre用の形式に変換し、冬は雪で変わった形にする |
 | 航空写真 | [国土地理院 シームレス空中写真](https://maps.gsi.go.jp/development/ichiran.html) |
 | 建物・リフト・木の立体表示 | [three.js](https://threejs.org/) 0.169.0 |
 | コース・リフト・建物 | © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)(Overpass API で取得、ブラウザに7日間キャッシュ) |
@@ -215,7 +220,7 @@ GitHub Pages(Settings → Pages → Branch を選択)でそのまま公開する
 - コース・リフトの精度は OpenStreetMap の登録状況に依存します
 - 航空写真は雪の無い時期のものです(冬景色は加工による表現で、実際の積雪状況ではありません)
 - 標高・斜度は約10mメッシュの標高データからの推定値で、実際の最大斜度より小さめに出ることがあります
-- 地形は約10mメッシュです。建物とリフトの支柱の高さは多くが推定です
+- 地形は約10mメッシュです。幅数mの細い沢や、雪庇のような形は出ません。建物とリフトの支柱の高さは多くが推定です
 
 ## 木のデータの作り直し
 

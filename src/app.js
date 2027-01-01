@@ -4,7 +4,6 @@
 // 定数
 // ---------------------------------------------------------------------------
 
-const GSI_DEM_URL = 'https://cyberjapandata.gsi.go.jp/xyz/dem_png/{z}/{x}/{y}.png';
 const GSI_PHOTO_URL = 'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg';
 const GSI_ATTRIBUTION =
   '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">国土地理院</a>';
@@ -42,57 +41,8 @@ const LIFT_TYPES = {
   magic_carpet: 'ムービングベルト',
 };
 
-// ---------------------------------------------------------------------------
-// 国土地理院 標高タイル → MapLibre の terrain 形式 (mapbox エンコード) に変換
-// 地理院の dem_png は x = R*2^16 + G*2^8 + B, 標高 = x*0.01m (x >= 2^23 は負値/欠測)
-// ---------------------------------------------------------------------------
-
-let flatTile = null;
-
-async function encodeMapboxTile(heights) {
-  const size = 256;
-  const canvas = new OffscreenCanvas(size, size);
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  for (let i = 0; i < size * size; i++) {
-    const v = Math.max(0, Math.round(((heights ? heights[i] : 0) + 10000) * 10));
-    img.data[i * 4] = (v >> 16) & 255;
-    img.data[i * 4 + 1] = (v >> 8) & 255;
-    img.data[i * 4 + 2] = v & 255;
-    img.data[i * 4 + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  const blob = await canvas.convertToBlob({ type: 'image/png' });
-  return blob.arrayBuffer();
-}
-
-async function loadGsiDem(params, abortController) {
-  const [z, x, y] = params.url.replace('gsidem://', '').split('/');
-  const url = GSI_DEM_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y);
-  const res = await fetch(url, { signal: abortController.signal });
-  if (res.status === 404) {
-    // 海上など標高データの無いタイルは 0m の平面にする
-    flatTile = flatTile || (await encodeMapboxTile(null));
-    return { data: flatTile.slice(0) };
-  }
-  if (!res.ok) throw new Error(`DEM tile ${res.status}`);
-
-  const bitmap = await createImageBitmap(await res.blob());
-  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(bitmap, 0, 0);
-  const src = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
-  const heights = new Float32Array(bitmap.width * bitmap.height);
-  for (let i = 0; i < heights.length; i++) {
-    const v = src[i * 4] * 65536 + src[i * 4 + 1] * 256 + src[i * 4 + 2];
-    if (v === 8388608) heights[i] = 0; // 欠測
-    else if (v > 8388608) heights[i] = (v - 16777216) * 0.01;
-    else heights[i] = v * 0.01;
-  }
-  return { data: await encodeMapboxTile(heights) };
-}
-
-maplibregl.addProtocol('gsidem', loadGsiDem);
+// 地形。国土地理院の標高タイルを、冬は雪で変わった形にして渡す (ground.js)
+maplibregl.addProtocol('gsidem', async ({ url }, { signal }) => ({ data: await ground.mapTile(url, signal) }));
 
 // ---------------------------------------------------------------------------
 // 国土地理院 シームレス空中写真。縮尺の小さいタイル (z13 以下) は別の衛星画像で、森が青緑色に写っている。
@@ -773,6 +723,10 @@ function applyLook(changes = {}) {
   Object.assign(scenery, changes);
   const look = atmosphere.describe({ ...scenery, floodlit: !!current?.resort.night });
   const paint = (layer, props) => Object.entries(props).forEach(([name, value]) => map.setPaintProperty(layer, name, value));
+  if (ground.setWinter(look.winter)) {
+    showGround();
+    if (current) buildings3d.load(current.resort, true); // 木や建物も、新しい地面に置き直す
+  }
   paint('background', { 'background-color': look.ground });
   paint('photo', look.photo);
   for (const id of ['snow-shade', 'run-areas-snow', 'runs-snow']) map.setLayoutProperty(id, 'visibility', look.winter ? 'visible' : 'none');
@@ -796,6 +750,21 @@ function applyLook(changes = {}) {
   if (typeof buildings3d !== 'undefined') buildings3d.setLook(look);
 }
 
+// 地形と陰影を、今のエリアと季節の形で読み直す
+let shownGround = ground.url; // 地図を作ったときに渡したもの
+let groundTimer = 0;
+function showGround() {
+  if (shownGround === ground.url) return;
+  shownGround = ground.url;
+  const reload = () => {
+    for (const id of ['dem', 'hillshade-dem']) map.getSource(id).setTiles([ground.url]);
+  };
+  reload();
+  // MapLibre は、タイルを仕上げている最中に読み直すと、新しいほうを捨てることがある。仕上がったころに、もう一度読み直す
+  clearTimeout(groundTimer);
+  groundTimer = setTimeout(reload, 2000);
+}
+
 // 最初に開くエリア。URL に無ければ (ホーム画面から開いたときなど) 前回見ていたエリア。どちらも無ければ undefined
 const LAST_RESORT = 'ski:last-resort';
 function firstResort() {
@@ -811,6 +780,7 @@ function firstResort() {
 
 const initialResort = firstResort() || RESORTS[0];
 const MAX_PITCH = 85;
+ground.enter(initialResort);
 const map = new maplibregl.Map({
   pixelRatio: Math.min(window.devicePixelRatio || 1, 2), // speed.js が、重いときはさらに下げる
   attributionControl: false, // 下で追加 (スマホでは小さく畳んだ表示にする)
@@ -837,7 +807,7 @@ const map = new maplibregl.Map({
       },
       dem: {
         type: 'raster-dem',
-        tiles: ['gsidem://{z}/{x}/{y}'],
+        tiles: [ground.url],
         tileSize: 256,
         maxzoom: 14,
         encoding: 'mapbox',
@@ -846,7 +816,7 @@ const map = new maplibregl.Map({
       // 陰影用。terrain と同じソースを共有すると解像度が落ちるので別ソースにする
       'hillshade-dem': {
         type: 'raster-dem',
-        tiles: ['gsidem://{z}/{x}/{y}'],
+        tiles: [ground.url],
         tileSize: 256,
         maxzoom: 14,
         encoding: 'mapbox',
@@ -1386,6 +1356,8 @@ async function selectResort(resort) {
   $('areas').innerHTML = '';
   for (const m of areaMarkers) m.remove();
   areaMarkers = [];
+  ground.enter(resort);
+  showGround();
   buildings3d.load(resort); // 建物の立体表示 (buildings.js、対応エリアのみ)
 
   const cached = readCache(resort.id);
@@ -1421,6 +1393,7 @@ async function selectResort(resort) {
   if (!bundled) osm = withCorrections(resort.id, osm); // 保存済みデータは読み込み時に済んでいる
 
   const features = toFeatures(osm, resort.guide);
+  ground.setCourses(resort.id, features);
   const areaList = buildAreas(osm, resort, features);
   for (const f of features) {
     const coords = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates;
@@ -2145,6 +2118,12 @@ async function analyzeFromData(item) {
   item.analysis = analyzePath(item, (p) => table.get(key(p)) ?? null);
 }
 
+// 滑る面の高さを、プロファイルの点ごとに読む。冬は雪面で、数字に出す元の標高とは違う
+async function readSurface(analysis) {
+  const path = makePathSampler(analysis.coords);
+  analysis.surface = await buildings3d.snowElevations(analysis.profile.map((p) => path.at(p.d)));
+}
+
 function setHighlight(coords, connections = []) {
   const features = [];
   function line(points, properties) {
@@ -2240,6 +2219,7 @@ async function startPathTour(item, from = 0, demo = false) {
   startup.show('');
   if (selected === item) renderInfo(item);
   const coords = analysis ? analysis.coords : item.coords;
+  if (analysis) readSurface(analysis);
 
   let path = makePathSampler(coords);
   const isPark = item.difficulty === 'park';
@@ -2250,6 +2230,7 @@ async function startPathTour(item, from = 0, demo = false) {
     if (tour?.token !== token) return; // 標高を読んでいる間に、滑走を終えた
     item = selected = next;
     analysis = next.analysis;
+    if (analysis) readSurface(analysis);
     path = makePathSampler(analysis ? analysis.coords : next.coords);
     hop = buildings3d.hopAlong(path);
     lag = 0;
@@ -2290,10 +2271,11 @@ async function startPathTour(item, from = 0, demo = false) {
     return lag && Math.abs(e + lag - here) < Math.abs(e - here) ? e + lag : e;
   };
   const trueGround = (at) => {
-    const { profile } = analysis;
+    const { profile, surface } = analysis;
     const i = Math.min(profile.length - 1, (at / path.total) * (profile.length - 1));
-    const [a, b] = [profile[Math.floor(i)], profile[Math.ceil(i)]];
-    return (a.h + (b.h - a.h) * (i % 1)) * Number(exagInput.value);
+    const h = (k) => surface?.[k] ?? profile[k].h;
+    const [a, b] = [h(Math.floor(i)), h(Math.ceil(i))];
+    return (a + (b - a) * (i % 1)) * Number(exagInput.value);
   };
 
   const step = (time) => {

@@ -8,7 +8,7 @@
 // 施設 (リフト乗り場・レストラン・ホテルなど) は名前付きのラベルを出す。
 // リフトのワイヤーと支柱 (lifts3d.js)・いすとゴンドラ (carriers3d.js)・木 (trees3d.js)・樹氷 (juhyo3d.js)・雪面 (snow3d.js)・
 // 遠くの有名な山 (landmarks3d.js)・霧と光 (effects3d.js) も、ここで同じ画面に描く。
-// app.js の map / current / GSI_DEM_URL などを使う。
+// app.js の map / current、ground.js の標高などを使う。
 // ---------------------------------------------------------------------------
 
 const THREE_URL = 'https://unpkg.com/three@0.169.0/build/three.module.min.js';
@@ -216,49 +216,19 @@ const buildings3d = (() => {
 
   // ------------------------------------------------------------------ 標高
 
-  const demTiles = new Map();
-
-  function demTile(x, y, z = DEM_ZOOM) {
-    const key = `${z}/${x}/${y}`;
-    if (!demTiles.has(key)) {
-      const url = GSI_DEM_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y);
-      demTiles.set(
-        key,
-        fetch(url)
-          .then(async (res) => {
-            if (!res.ok) return null;
-            const bitmap = await createImageBitmap(await res.blob());
-            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-            const ctx = canvas.getContext('2d', { willReadFrequently: true });
-            ctx.drawImage(bitmap, 0, 0);
-            const src = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
-            const h = new Float32Array(256 * 256);
-            for (let i = 0; i < h.length; i++) {
-              const v = src[i * 4] * 65536 + src[i * 4 + 1] * 256 + src[i * 4 + 2];
-              h[i] = v === 8388608 ? 0 : v > 8388608 ? (v - 16777216) * 0.01 : v * 0.01;
-            }
-            return h;
-          })
-          .catch(() => {
-            demTiles.delete(key); // 次の機会にもう一度読む
-            return null;
-          }),
-      );
-    }
-    return demTiles.get(key);
-  }
-
   function tileCoord([lng, lat]) {
     const n = 2 ** DEM_ZOOM;
     const s = Math.sin(toRad(lat));
     return [((lng + 180) / 360) * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n];
   }
 
-  // 点の標高 (m) を一度にまとめて求める。読めなかった点は null
+  // 点の標高 (m) を一度にまとめて求める。読めなかった点は null。冬は雪面の高さ
   const elevations = (points) => elevationsAt(points.map(tileCoord));
+  // 雪の無い、元の標高。コースの標高や斜度の数字に使う
+  const summerElevations = (points) => elevationsAt(points.map(tileCoord), true);
 
   // coords は z14 のタイル座標 [x, y] (整数部がタイルの番号)
-  async function elevationsAt(coords) {
+  async function elevationsAt(coords, summer = false) {
     // 地図の地形と同じ補間にする (画素の左上の角をその画素の標高とし、右と下の画素とのあいだを補間)。
     // 半画素でもずれると、斜面では 1m 近い差になって、物が地面に埋もれたり浮いたりする
     const tiles = new Map();
@@ -266,7 +236,7 @@ const buildings3d = (() => {
     for (const [x, y] of coords) {
       for (const [a, b] of [[x, y], [x + pixel, y], [x, y + pixel], [x + pixel, y + pixel]]) tiles.set(`${Math.floor(a)}/${Math.floor(b)}`, null);
     }
-    await Promise.all([...tiles.keys()].map(async (k) => tiles.set(k, await demTile(...k.split('/').map(Number)))));
+    await Promise.all([...tiles.keys()].map(async (k) => tiles.set(k, await ground.heights(DEM_ZOOM, ...k.split('/').map(Number), summer))));
     const at = (px, py) => tiles.get(`${px >> 8}/${py >> 8}`)?.[(py & 255) * 256 + (px & 255)];
     return coords.map(([x, y]) => {
       const x0 = Math.floor(x * 256);
@@ -902,23 +872,26 @@ const buildings3d = (() => {
 
   // ------------------------------------------------------------------ 公開する操作
 
-  async function load(resort) {
+  // keep: 同じエリアを季節だけ変えて読み直す。できたものから入れ替え、それまでは前のものを出しておく
+  async function load(resort, keep = false) {
     const my = ++token;
-    setPois([]);
-    state = null;
-    liftData = null;
-    parkData = null;
-    peakData = null;
-    ride = null;
     startNight = null;
-    loadedAt = performance.now();
-    if (scene) {
-      setForest(null);
-      setSnowSurface(null);
-      setNight(null);
-      setSkiers(null);
+    if (!keep) {
+      setPois([]);
+      state = null;
+      liftData = null;
+      parkData = null;
+      peakData = null;
+      ride = null;
+      loadedAt = performance.now();
+      if (scene) {
+        setForest(null);
+        setSnowSurface(null);
+        setNight(null);
+        setSkiers(null);
+      }
+      rebuild();
     }
-    rebuild();
     let data;
     let osm;
     try {
@@ -932,6 +905,7 @@ const buildings3d = (() => {
     shownResort = resort;
     ensureLayer();
     const features = toFeatures(osm || { elements: [] });
+    ground.setCourses(resort.id, features);
     for (const [set, { create }] of [[setSnowSurface, snow3d], [setSkiers, skiers3d]]) set(create(THREE, features, makeProjector(origin), origin, elevationsAt));
     lifts3d.prepare(osm?.elements || [], elevations).then((prepared) => {
       if (my !== token) return;
@@ -945,12 +919,15 @@ const buildings3d = (() => {
       rebuildPark();
       map.triggerRepaint();
     });
-    landmarks3d.prepare(resort, demTile).then((prepared) => {
-      if (my !== token) return;
-      peakData = prepared;
-      rebuildPeaks();
-      map.triggerRepaint();
-    });
+    // 遠くの山は、雪で変わる形が見えないので、いつも元の標高で作る
+    if (!peakData) {
+      landmarks3d.prepare(resort, (x, y, z) => ground.heights(z, x, y, true)).then((prepared) => {
+        if (my !== token) return;
+        peakData = prepared;
+        rebuildPeaks();
+        map.triggerRepaint();
+      });
+    }
     let woods = null; // 木のデータ。夜の照明の影にも使う
     const showForest = async (buildings) => {
       woods = trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort)], buildings);
@@ -980,13 +957,13 @@ const buildings3d = (() => {
         ends: [el.geometry[0], el.geometry.at(-1)].map((p) => [p.lon, p.lat]),
       }));
     const parsed = parse(data.elements, resort, lifts);
-    state = { resort, parsed, ground: null };
+    if (!keep) state = { resort, parsed, ground: null };
     setPois([...parsed.pois, ...park3d.poisOf(resort)]);
     showForest(parsed.buildings).catch(forestFailed);
     nightLater(parsed.buildings);
-    const ground = await groundOf(parsed.buildings);
+    const levels = await groundOf(parsed.buildings);
     if (my !== token) return;
-    state.ground = ground;
+    state = { resort, parsed, ground: levels };
     rebuild();
   }
 
@@ -995,7 +972,8 @@ const buildings3d = (() => {
   return {
     load,
     updatePois,
-    elevations, // [経度, 緯度] の並び → 標高 (m) の並び。頂上から麓までの道のり探しでも使う
+    elevations: summerElevations, // [経度, 緯度] の並び → 元の標高 (m) の並び。コースの数字と、頂上から麓までの道のり探しに使う
+    snowElevations: elevations, // 同じ形で、立体の物を置く高さ。冬は雪面
     // 地形の誇張を変えたとき (スライダーを動かしている間は作り直さない)
     refresh() {
       clearTimeout(refreshTimer);
