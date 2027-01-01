@@ -13,7 +13,7 @@
 
 const night3d = (() => {
   const SPACING = 60; // 推定で置く柱の間隔 (m)
-  const SIDE = 21; // 推定で置く柱の、コースの中心線からの距離 (m)
+  const SIDE = [9, 30]; // 推定で置く柱は、コースの端のすぐ外に立てる。中心線からの距離は、この範囲にする (m)
   const GAP = 85; // 読み取れた柱がこれより近くにある所には、推定の柱を足さない (m)。読み取れた柱どうしの間隔は 60〜170 m
   const POLE = 13; // 柱の高さ (m)
   const REACH = 110; // 投光器の光が届く範囲 (m)
@@ -101,26 +101,34 @@ const night3d = (() => {
   }
 
   // 三次元の材質 (MeshLambertMaterial) に、足元の明かりと、夜に灯る窓を足す
-  function withLamps(material, { windows = false } = {}) {
+  // windows: 建物の壁なら、絵の中の窓の場所 [左, 右, 下, 上]。頂点の foot (絵の縦の位置) より下は、雪に備えたコンクリートの高い基礎の色にする
+  // gain: 照らされて明るくなる強さ
+  function withLamps(material, { windows = null, gain = 0.6 } = {}) {
+    material.customProgramCacheKey = () => `lamps-${windows}-${gain}`; // これが無いと、窓のあるなしで同じシェーダーが使い回される
     material.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, shared);
-      s.vertexShader = `varying vec2 vLampAt;\n${s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      s.vertexShader = `varying vec2 vLampAt;\n${windows ? 'attribute float foot;\nvarying float vFoot;\n' : ''}${s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        ${windows ? 'vFoot = foot;' : ''}
         vec4 lampPlace = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
           lampPlace = instanceMatrix * lampPlace;
         #endif
         vLampAt = lampPlace.xz;`)}`;
-      // 窓は windowTexture の絵と同じ位置。小さく映るときは、ちらつかないよう平均の明るさにする
+      // 小さく映る窓は、ちらつかないよう平均の明るさにする
+      const [left, right, bottom, top] = (windows || [0, 0, 0, 0]).map((v) => v.toFixed(3));
       const glass = `
         vec2 cell = floor(vMapUv);
         vec2 pane = fract(vMapUv);
         float seed = fract(sin(dot(cell, vec2(12.9898, 78.233)) + dot(vColor.rgb, vec3(91.7, 37.3, 53.1))) * 43758.5453);
-        float glass = step(0.25, pane.x) * step(pane.x, 0.75) * step(0.375, pane.y) * step(pane.y, 0.72) * step(0.68, seed);
+        float glass = step(${left}, pane.x) * step(pane.x, ${right}) * step(${bottom}, pane.y) * step(pane.y, ${top}) * step(0.68, seed);
         vec2 spread = fwidth(vMapUv);
-        glass = mix(glass, 0.062, smoothstep(0.25, 0.8, max(spread.x, spread.y)));
+        glass = mix(glass, 0.36 * (${right} - ${left}) * (${top} - ${bottom}), smoothstep(0.25, 0.8, max(spread.x, spread.y)));
         totalEmissiveRadiance += mix(vec3(1.0, 0.5, 0.18), vec3(1.0, 0.74, 0.42), fract(seed * 7.0)) * glass * windowsOn;`;
-      s.fragmentShader = `varying vec2 vLampAt;\nuniform float windowsOn;\n${GLSL}\n${s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        totalEmissiveRadiance += diffuseColor.rgb * lampAt(vLampAt) * 0.6;
+      const base = `#include <color_fragment>
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.33, 0.31), 1.0 - smoothstep(vFoot - 0.01, vFoot + 0.01, vMapUv.y));`;
+      if (windows) s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', base);
+      s.fragmentShader = `varying vec2 vLampAt;\n${windows ? 'varying float vFoot;\n' : ''}uniform float windowsOn;\n${GLSL}\n${s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * lampAt(vLampAt) * ${gain.toFixed(2)};
         ${windows ? glass : ''}`)}`;
     };
     return material;
@@ -204,30 +212,38 @@ const night3d = (() => {
       if (f.properties.kind === 'run') all.push(line);
       if (!f.properties.lit) continue;
       const clip = f.properties.litClip;
-      for (const part of clip ? clipLine(line, flat(clip), clip[2]) : [line]) lines.push({ line: part, color: COLORS[f.properties.light] || COLORS.neutral, outline: f.geometry.type === 'Polygon' });
+      const sides = f.geometry.type === 'Polygon' ? null : pistes.sidesOf(f.geometry.coordinates).map((s) => ({ ...s, at: flat(s.at) }));
+      for (const part of clip ? clipLine(line, flat(clip), clip[2]) : [line]) lines.push({ line: part, sides, color: COLORS[f.properties.light] || COLORS.neutral, outline: f.geometry.type === 'Polygon' });
     }
-    const lamps = []; // { x, z, height, color, size, pole: 柱の向き (東から南まわりの rad) か null, pool: 照らす所 [x, z, 大きさ] (柱の無いもの) }
+    const lamps = []; // { x, z, height, color, size, pole: 柱の向き (東から南まわりの rad) か null, pool: 照らす所 [x, z, 大きさ] (柱の無いもの), built: 柱がほかで作ってあるときの、足元の標高 }
     // 航空写真で読み取れた柱 (data/lamps.js)。いちばん近い照らすコースへ向ける。離れていれば、近くのリフトへ向ける
     const lifts = features.filter((f) => f.properties.kind === 'lift').map((f) => ({ line: f.geometry.coordinates.map(flat), color: COLORS.neutral }));
     for (const [lng, lat, light] of window.SKI_LAMPS[resort.id] || []) {
       const [x, z] = flat([lng, lat]);
       const aim = [lines.filter((l) => !l.outline), lines, lifts].map((list) => nearest([x, z], list)).find((n) => n && n.d < 90);
       if (!aim) continue;
-      lamps.push({ x, z, height: POLE, color: COLORS[light] || aim.color, size: 34, pole: Math.atan2(aim.p[1] - z, aim.p[0] - x), own: !!light });
+      lamps.push({ x, z, height: resort.lampHeight || POLE, color: COLORS[light] || aim.color, size: 34, pole: Math.atan2(aim.p[1] - z, aim.p[0] - x), own: !!light, modeled: !!resort.lampHeight });
     }
     const read = lamps.slice();
-    for (const { line, color } of lines) {
+    for (const { line, sides: widths, color } of lines) {
       walk(line, SPACING).forEach(({ p, dir }, i) => {
         const far = (l) => Math.hypot(l.x - p[0], l.z - p[1]);
         const next = read.reduce((best, l) => (!best || far(l) < far(best) ? l : best), null);
         if (next && far(next) < GAP) return;
         const sides = i % 2 ? [1, -1] : [-1, 1];
-        const spot = (s) => [p[0] - dir[1] * SIDE * s, p[1] + dir[0] * SIDE * s];
-        const side = sides.find((s) => !all.some((other) => touches(spot(s), other, SIDE * 0.72)) && !lamps.some((l) => Math.hypot(l.x - spot(s)[0], l.z - spot(s)[1]) < SPACING * 0.5));
+        const here = widths?.reduce((best, w) => (!best || Math.hypot(w.at[0] - p[0], w.at[1] - p[1]) < Math.hypot(best.at[0] - p[0], best.at[1] - p[1]) ? w : best), null);
+        const away = (s) => Math.min(SIDE[1], Math.max(SIDE[0], (here?.[s > 0 ? 'right' : 'left'] ?? 18) + 3));
+        const spot = (s) => [p[0] - dir[1] * away(s) * s, p[1] + dir[0] * away(s) * s];
+        const side = sides.find((s) => !all.some((other) => touches(spot(s), other, away(s) * 0.72)) && !lamps.some((l) => Math.hypot(l.x - spot(s)[0], l.z - spot(s)[1]) < SPACING * 0.5));
         if (side == null) return;
         const [x, z] = spot(side);
         lamps.push({ x, z, height: POLE, color: next?.own && far(next) < 250 ? next.color : color, size: 34, pole: Math.atan2(p[1] - z, p[0] - x) });
       });
+    }
+    for (const { at, aim, base, height, size } of jumphill3d.lampsOf(resort)) {
+      const [x, z] = flat(at);
+      const to = aim && flat(aim);
+      lamps.push({ x, z, height, color: COLORS.neutral, size, pole: to && Math.atan2(to[1] - z, to[0] - x), pool: to ? undefined : [x, z, 16], built: base });
     }
     if (resort.lightUp) {
       // 半分は駅のまわりに、残りはロープウェイに沿って左右交互に置く
@@ -273,7 +289,8 @@ const night3d = (() => {
     const ground = await elevations(spots.map(lngLat));
     let at = 0;
     for (const l of lamps) {
-      l.ground = ground[at++];
+      l.ground = l.built ?? ground[at];
+      at++;
       if (l.pole == null) continue;
       l.slope = [ground[at++], ground[at++]].map((h) => (h == null || l.ground == null ? 0 : (h - l.ground) / 12));
     }
@@ -517,7 +534,7 @@ const night3d = (() => {
     const made = [];
 
     if (plan?.lamps.length) {
-      const poles = plan.lamps.filter((l) => l.pole != null);
+      const poles = plan.lamps.filter((l) => l.pole != null && !l.built && !l.modeled);
       if (poles.length) {
         const shape = poleShape();
         const geometry = new THREE.InstancedBufferGeometry();

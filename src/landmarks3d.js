@@ -313,7 +313,7 @@ const landmarks3d = (() => {
       const id = `landmark-drape-${n}`;
       const url = URL.createObjectURL(blob);
       map.addSource(id, { type: 'image', url, coordinates: [corner(0, 0), corner(d.w, 0), corner(d.w, d.h), corner(0, d.h)] });
-      map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-fade-duration': 0 } }, 'run-areas-snow');
+      map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-fade-duration': 0 } }, 'run-areas');
       drapeIds.push({ id, url });
     }
   }

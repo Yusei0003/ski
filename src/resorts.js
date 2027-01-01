@@ -18,6 +18,14 @@
 //   雪不足・時間外・営業期間外で止まっているだけのものは入れない。
 //   OSM で disused=yes / abandoned=yes になっているリフトは、ここに書かなくても出ない。
 // renewedLifts … (任意) 架け替えられた、または OSM の名前が違う・無いリフト。{ ID: 上書きするタグ (null で消す) }
+// liftLooks … (任意) リフトの形と色。公式サイトの写真で確かめたものだけを書く (書いていないものは、よくある形と地味な色)。
+//   [{ ids: [way の ID, ...] (無ければエリア全体), ... }] を書いた順に重ねる。
+//   tower / station … 支柱・乗り場の色, towerShape … 'twin' (柱が 2 本) / 'lattice' (鉄骨を組んだ塔), pad … 支柱の根元に巻くマットの色
+//   posts … 支柱の位置。OSM の線の始まりからの長さ (m)。航空写真で読み取ったもの。無ければ、線の折れ点に立てる
+//   frame / seat / hood … いすの枠・座面・フードの色
+//   kind … 'funitel' (左右に 2 本ずつのワイヤーで吊るもの), chairs … いすも交ざって回るリフトの、いすの定員
+//   form … ゴンドラの形。'round' (丸みがあり、ほぼ全面が窓) / 'box' (腰から下が塗ってある) / 'tall' (4 人乗りの縦長)
+//   cabins … ゴンドラの色。色違いがあれば、回ってくる順に並べる。frame: 窓の枠, belt: 窓の下の帯, body: 腰から下, base: 底, glass: 窓, roof: 屋根, arm: 吊り手
 // newLifts … (任意) OSM にまだ無い新しいリフト。[{ tags: 名前・定員など, line: [乗り場, 降り場] }]
 // names    … (任意) 公式の名前と違う・名前の無いリフトやコースの名前。{ 公式の名前: [way の ID または OSM での名前, ...] }
 // slopes   … (任意) names と同じ形。1 本のコースではなくゲレンデ (面) の名前で、中の線を別々のコースとして並べるとき
@@ -42,6 +50,7 @@
 window.RESORTS = [
   {
     id: 'hakuba',
+    models: true, // 作り込んだ建物がある (src/models/hakuba.js)
     region: '甲信越',
     name: '白馬バレー',
     sub: '長野県 / 7スキー場',
@@ -53,9 +62,38 @@ window.RESORTS = [
       backcountry: [454576764, 'おむすび', 454962189], // 454576764 は八方の北尾根の「未圧雪の尾根筋コース」、454962189 は乗鞍のスネークコース (コルチナにも同じ名前がある)
       mogul: ['兎平ゲレンデ', 'うさぎ新コース', '黒菱ゲレンデ', '馬の背コース', 'ルート3'],
     },
+    // 各スキー場の公式サイトの写真 (2027-01-01)
+    liftLooks: [
+      // 八方
+      {
+        ids: [31895855, 31895856, 31895857, 206506544, 237507764, 237507766, 237507767, 309906541, 309906542, 309906543, 309906544, 309906545, 309906546, 309906548, 309906549, 309906550, 309906551, 309906552, 309906553, 697290292, 1443131198, 1443133797],
+        frame: '#a4a9ac', seat: '#7f868a',
+        cabins: [{ frame: '#eef0ef', body: '#f1f2f0', base: '#8d9396', glass: '#2b2a33', arm: '#dfe2e2' }],
+      },
+      // 五竜
+      {
+        ids: [309911070, 309911071, 309911072, 309911073, 309911074, 309911075, 309911076, 309911077, 309911078, 309911079, 309911080, 309911081],
+        tower: '#747b80', frame: '#3b4045', seat: '#2c3034',
+        cabins: [{ frame: '#eceeed', belt: '#1d2023', body: '#f3f4f2', base: '#3a3e42' }],
+      },
+      // Hakuba47
+      { ids: [309911066], cabins: [{ frame: '#1f7f78', belt: '#e6ebe8', body: '#1d837b', roof: '#e9eceb', base: '#3b4246' }] },
+      // 岩岳
+      { ids: [309728747], form: 'round', tower: '#2b2e32', station: '#2a2c2f', cabins: [{ frame: '#151a24', belt: '#10141b', base: '#14171c', glass: '#152038', arm: '#1b1f27' }] },
+      // 栂池
+      {
+        ids: [206496285, 206628176, 206628177, 206628848, 309732711, 309732712, 309732713, 309732714, 309732715, 309732716, 309732718, 309732719],
+        tower: '#4d5358', frame: '#8b959c', seat: '#767f84',
+        cabins: [{ frame: '#eceeed', belt: '#d9dcdb', body: '#e9ebea', base: '#8f9598' }],
+      },
+    ],
     buildings: true, // 建物を立体表示する (data/hakuba-buildings.js)
     // OSM に高さが無い主な建物の補正 (名前と照合)。階数は宿泊・会場案内サイトの記載による
-    buildingOverrides: [{ match: /白馬東急ホテル/, levels: 5 }],
+    buildingOverrides: [
+      { match: /白馬東急ホテル/, levels: 5 },
+      // 色は公式サイトの写真から
+      { match: /うさぎ平テラス/, color: '#453a32', style: 'wood', roof: '#33363a' },
+    ],
     // 2026-12-31 に各スキー場の公式サイトで確認
     closedLifts: {
       309732717: '栂池第1ペア: 2026-27 シーズンは運行休止',
@@ -181,13 +219,28 @@ window.RESORTS = [
     bbox: [42.83, 140.6, 42.91, 140.74],
     treeline: 900,
     groomings: { backcountry: [506403415, 506403409, 506403411] }, // モイワのジャイアントコースと白樺コース A・B。公式ゲレンデマップの「未圧雪」
+    // 各スキー場の公式サイトの写真 (2027-01-01)
+    liftLooks: [
+      // ヒラフ
+      { ids: [22650015, 22650040, 22650058, 22650071, 22650074, 22650086, 22650153, 22650190, 194602318], tower: '#6f767d', pad: '#e2b52a', frame: '#33383c', seat: '#26292c' },
+      { ids: [22650058], posts: [30, 112, 370, 612, 1018, 1063, 1438, 1521, 1567], form: 'round', cabins: [{ frame: '#26282b', belt: '#2b2e32', base: '#b4b8ba', glass: '#232830', arm: '#1e2124' }] },
+      { ids: [22650071, 22650153], hood: '#4a5359' },
+      // ビレッジ
+      { ids: [22650208], tower: '#3c4146', cabins: [{ frame: '#383c3f', belt: '#b7bab7', body: '#bfc1be', base: '#5c6164', glass: '#20262c' }] },
+      { ids: [967692896], chairs: 6 },
+      // HANAZONO
+      { ids: [1109178099], tower: '#a3abaf', cabins: [{ frame: '#1d1f22', belt: '#26282b', body: '#212326', base: '#a9adaf', glass: '#1b2024', arm: '#2a2d30' }] },
+      // モイワ
+      { ids: [194602311, 281477352, 281477403], tower: '#2e3836', pad: '#c8792f', frame: '#33383a', seat: '#1f2224' },
+    ],
     buildings: true, // 建物を立体表示する (data/niseko-buildings.js)
     // OSM に高さが無い主な建物の補正 (名前と照合)。階数は宿泊・会場案内サイトの記載による
     buildingOverrides: [
-      { match: /Hilton Niseko Village/, levels: 16 }, // 18階とする案内もある
+      { match: /Hilton Niseko Village/, levels: 16, color: '#efece5' }, // 18階とする案内もある
       { match: /パークハイアット/, levels: 9 },
       { match: /Hinode Hills/, levels: 6 },
       { match: /Green Leaf/, levels: 5 },
+      { match: /Moxy/, color: '#86684f' }, // 公式サイトの写真から
     ],
     // 2026-12-31 に各スキー場の公式サイトで確認
     closedLifts: {
@@ -200,8 +253,11 @@ window.RESORTS = [
         'name:ja': 'エース第3クワッド',
         'name:en': 'Ace Quad #3',
         'aerialway:occupancy': '4',
+        'aerialway:bubble': 'yes',
         'aerialway:duration': null,
       },
+      967692896: { 'aerialway:occupancy': '8' }, // 8 人乗りのゴンドラと 6 人乗りのいすが交ざって回る
+      967692897: { 'aerialway:occupancy': '8' },
     },
     // 2026-12-31 に各スキー場の公式サイトで確認。ヒラフの 12 コースとビレッジのコース名は公式に一覧が無いので、動くリフトから見込んだ
     night: [
@@ -261,14 +317,16 @@ window.RESORTS = [
     bbox: [39.94, 140.92, 40.01, 141.05],
     treeline: 1400,
     groomings: { backcountry: ['セカンド第3', '第1ザイラーC', '第2ザイラーA', 1057255954, 'イヌワシ', 'ヤマガラ'] }, // 公式のコース紹介。1057255954 はオオタカの「山頂付近の急斜面」
-    buildings: true, // 建物を立体表示する (data/appi-buildings.js)
-    // OSM に高さが無い・足りない主な建物の補正 (名前と照合)
-    buildingOverrides: [
-      // 安比のランドマークのタワー。OSM は 19 階、紹介記事では高さ約78m
-      { match: /Tower Building|タワー/, height: 78, levels: 19, levelHeight: 3.6 },
-      // 3階が最上階 (大浴場が最上階の3階にあると紹介されている)
-      { match: /InterContinental|インターコンチネンタル/, levels: 3, levelHeight: 4 },
+    // 公式サイトの写真 (2027-01-01)
+    liftLooks: [
+      { tower: '#2c3239' },
+      { ids: [261598033, 261598056, 261598057, 261598058], housed: true }, // 乗り場は src/models/appi.js
+      { ids: [261598058], towerShape: 'twin', cabins: [{ frame: '#1d2428', body: '#45b2cf', belt: '#161b1e', base: '#1f5f70', glass: '#2b5f74', arm: '#2a2e32', label: 'APPI' }] },
     ],
+    buildings: true, // 建物を立体表示する (data/appi-buildings.js)
+    models: true, // ふもとの建物は 1 棟ずつ作り込んだ形 (src/models/appi.js)
+    lampHeight: 11.7, // ナイター照明の柱の高さ (m)。柱の形は src/models/appi.js
+    forest: true, // 冬の森を、雪の上に木が並ぶ色で塗る (src/snowcover.js)
     // 2026-12-31 に公式サイトで確認
     closedLifts: {
       261598043: 'セントラル第3リフト: 新ゴンドラの建設に伴い撤去',
@@ -311,6 +369,8 @@ window.RESORTS = [
       ヘブンリースピリットコース: ['ヘブンリースピリット'],
     },
     groomings: { backcountry: ['アクロスBコース'] }, // 公式のコース紹介。ほかの非圧雪コースは OSM に印がある
+    // 公式サイトの写真 (2027-01-01)
+    liftLooks: [{ ids: [207179785, 207179786, 207464652, 282842135], tower: '#37322f', towerShape: 'lattice', cabins: [{ frame: '#a93020', belt: '#b93622', body: '#bd3823', roof: '#6b2a22', base: '#3a3230', glass: '#2b3038', arm: '#8d9396' }] }],
     buildings: true, // 建物を立体表示する (data/rusutsu-buildings.js)
     ignoredOutlines: [1081650975], // 3 つの山をまとめて囲む範囲
     night: [{ hours: '公式マップのナイターコース', runs: ['バンビコース', 'エバーコース', 'レインボーコース', 'ダイナミックコース'] }], // 公式のゲレンデマップ (2026-12-31)
@@ -357,6 +417,7 @@ window.RESORTS = [
       グリーン連絡路: [871517214],
       迂回路: [871517215],
     },
+    liftLooks: [{ tower: '#5d6468', frame: '#4a4f53', seat: '#1f2225' }], // 公式サイトの写真 (2027-01-01)
     buildings: true, // 建物を立体表示する (data/hachimantai-buildings.js)
     areas: [
       { name: 'パノラマスキー場', match: /パノラマ|panorama/i, center: [140.978, 39.885] },
@@ -369,6 +430,7 @@ window.RESORTS = [
   },
   {
     id: 'iwatekogen',
+    buildingOverrides: [{ match: /岩手高原スノーパーク/, color: '#e4e4df', style: 'concrete' }],
     region: '東北',
     name: '岩手高原',
     sub: '岩手県 / 雫石町',
@@ -395,6 +457,11 @@ window.RESORTS = [
       ファミリーゲレンデ: [871515147],
     },
     groomings: { backcountry: ['W3', 'E1'] }, // 公式のコース情報「上級 (非圧雪)」
+    // 公式サイトの写真 (2027-01-01)
+    liftLooks: [
+      { tower: '#767d82', frame: '#6f767b', seat: '#b3434a' },
+      { ids: [737877710], tower: '#4e5458', towerShape: 'twin', cabins: [{ frame: '#efeeea', belt: '#2c3190', body: '#f3f2ee', base: '#b9bbb9', glass: '#3c2c45', arm: '#55595c' }] },
+    ],
     buildings: true, // 建物を立体表示する (data/iwatekogen-buildings.js)
     night: [{ hours: '2026/12/26〜2027/3/7 の毎日 17:00〜', runs: ['E4'] }], // 公式サイト (2026-12-31)
     areas: [{ name: '岩手高原スノーパーク', match: /岩手高原|iwate/i, center: [140.966, 39.823] }],
@@ -420,6 +487,17 @@ window.RESORTS = [
     splits: { 1201570768: [{ at: [140.89332, 39.2424], name: 'C4' }] },
     difficulties: { 1201571356: 'intermediate' }, // B1 の下の分かれ道。公式マップでは中級
     groomings: { backcountry: ['A3', 'B2', 'B3', 'C1', 'C3', 'C5'] }, // 公式のコース紹介「非圧雪」「未圧雪」。C3 は「基本は非圧雪」
+    // 公式サイトの写真 (2027-01-01)。黒いゴンドラは、メーカーのロゴ入りのもの
+    liftLooks: [
+      {
+        ids: [82725405, 960908317],
+        cabins: [
+          { frame: '#1f2225', belt: '#d9dbda', body: '#e2e4e2', base: '#8b9092', glass: '#39444c', arm: '#2b2f33' },
+          { frame: '#1f2225', belt: '#dcdedc', body: '#e2e4e2', base: '#8b9092', glass: '#39444c', arm: '#2b2f33' },
+          { frame: '#1a1c1f', belt: '#191b1e', body: '#191b1e', base: '#2a2d30', glass: '#39444c', arm: '#2b2f33' },
+        ],
+      },
+    ],
     buildings: true, // 建物を立体表示する (data/geto-buildings.js)
     // 公式サイト (2026-12-31)。A1・A3・A4 に照明があるが、今季は第1ペアリフトだけの営業なので、その周りだけ照らす
     night: [{ hours: '2026/12/12〜2027/2/28 の土日祝と 12/26〜1/3 16:00〜20:00 (第1ペアリフト)', runs: ['A3', 'A1', 'A4'], clip: [140.903, 39.2342, 400] }],
@@ -437,6 +515,7 @@ window.RESORTS = [
     bbox: [39.745, 140.745, 39.78, 140.8],
     treeline: 1300,
     groomings: { backcountry: ['ぎんれい第2コース', 'ぎんれいパラダイスコース'] }, // 公式のゲレンデ整備状況 (2026-12-31) で「非圧雪」
+    liftLooks: [{ tower: '#8a9197', frame: '#2c3033', seat: '#1e2022' }], // 公式サイトの写真 (2027-01-01)
     buildings: true, // 建物を立体表示する (data/tazawako-buildings.js)
     areas: [{ name: 'たざわ湖スキー場', match: /(たざわ|田沢)湖|tazawa/i, center: [140.771, 39.762] }],
     landmarks: [
@@ -464,6 +543,11 @@ window.RESORTS = [
       309920446: 'ユートピア第１ペア',
       309920448: '黒姫第２クワトロ',
       310636837: 'ダイヤモンド第１ペア',
+    },
+    renewedLifts: {
+      192598429: { 'aerialway:occupancy': '101' }, // 公式サイト
+      309920444: { 'aerialway:occupancy': '18' }, // 18 人乗りのフニテル
+      309920452: { 'aerialway:occupancy': '53' },
     },
     // 2026-12-17 竣工。位置は現地調査の記事の図から求め、長さを公表の 1,093m に合わせた (山頂側は数十 m ずれている可能性がある)
     newLifts: [
@@ -502,6 +586,34 @@ window.RESORTS = [
       中森ゲレンデ: [888270036, 888270037, 888270038],
       竜山ゲレンデ: [888270030, 888270031, 888270032, 888270033],
     },
+    // 蔵王中央ロープウェイとネコママウンテン (蔵王との共通企画) の公式サイトの写真 (2027-01-01)
+    liftLooks: [
+      { ids: [309920437, 309920438, 309920443], tower: '#4b3a33', frame: '#3b3f43', seat: '#2a2d30' },
+      {
+        ids: [192598428],
+        posts: [38, 208, 297, 400, 505, 636, 738, 798, 895, 1036, 1103, 1162, 1210, 1283, 1327, 1371, 1431, 1540],
+        form: 'tall',
+        cabins: [
+          { frame: '#22403c', body: '#e0ad1b', base: '#22302e', glass: '#23506e' },
+          { frame: '#a81f29', body: '#b3222c', base: '#4a1a1d', glass: '#23506e' },
+        ],
+      },
+      { ids: [192598429], tower: '#4fa591', cabins: [{ frame: '#ebe6d8', body: '#efeadb', base: '#8a7f6c', glass: '#22303a', arm: '#4a3f36' }] },
+      // 山麓線の支柱は 4 基 (乗車記 https://ropewayfan.sakura.ne.jp/zao1.html)。場所は、車内からの写真と 1m のレーザー標高に残る土台の跡から
+      {
+        ids: [309920452],
+        posts: [385, 624, 1050, 1613],
+        tower: '#5b3a36',
+        cabins: [{ frame: '#e9ecee', body: '#20242a', base: '#14171b', glass: '#33435a', arm: '#8c9093' }],
+      },
+      // 山頂線の車体の色は 2018 年の写真 (同じサイト) と公式サイトの写真から
+      {
+        ids: [309920444],
+        posts: [34, 236, 756, 1118, 1586, 1760],
+        kind: 'funitel',
+        cabins: ['#cf2039', '#1b8a58', '#efe8d2'].map((body) => ({ frame: '#d5d9da', belt: body, body, base: body, glass: '#1b2431', arm: '#b9bec2' })),
+      },
+    ],
     buildings: true, // 建物を立体表示する (data/zao-buildings.js)
     // 冬は、高い所のアオモリトドマツを樹氷にする。標高は、アオモリトドマツが広がる 1,350m 前後から。風は北西の季節風
     juhyo: { from: 1310, full: 1390, wind: 315 },
@@ -575,6 +687,8 @@ window.RESORTS = [
       ディープ2: ['Deep 2'],
     },
     groomings: { backcountry: ['ディープ1', 'ブラックバレー5'], mogul: [253675314] }, // 公式のコース紹介「非圧雪急斜面」「常時非圧雪」「コブコース」(ピーク3)
+    liftLooks: [{ tower: '#34393d', frame: '#85887f', seat: '#26292b' }], // 公式サイトの写真 (2027-01-01)
+    renewedLifts: { 253974768: { 'aerialway:occupancy': '4' } }, // 公式のリフト案内では 4 人乗り
     buildings: true, // 建物を立体表示する (data/nekoma-buildings.js)
     ignoredOutlines: [322310180], // 南北をまとめて囲む範囲
     night: [{ hours: '2027/1/9〜3/6 の特定日 16:30〜20:00', runs: ['ズナイ1', 'ズナイ1下部'], light: 'orange' }], // 公式サイト (2026-12-31)
@@ -608,6 +722,21 @@ window.RESORTS = [
       上ノ平ゲレンデファミリーレーン: ['上の平ゲレンデファミリーレーン'],
       林間コース: [1498397674, 163525723, 163525732, 163525741, 1499174255, 1499174256, 1499174257],
     },
+    // 公式サイトの写真 (2027-01-01)
+    liftLooks: [
+      {
+        ids: [895339572],
+        posts: [130, 315, 537, 733, 983, 1213, 1359, 1458, 1861, 2022, 2043, 2262, 2315, 2600, 2663, 2893, 2973],
+        form: 'round',
+        tower: '#858c92',
+        station: '#565b60',
+        cabins: [
+          { frame: '#191b20', belt: '#121418', base: '#15171a', glass: '#1c2433' },
+          { frame: '#b91f29', belt: '#14161a', base: '#15171a', glass: '#1c2433' },
+          { frame: '#191b20', belt: '#121418', base: '#15171a', glass: '#1c2433' },
+        ],
+      },
+    ],
     buildings: true, // 建物を立体表示する (data/nozawa-buildings.js)
     areas: [{ name: '野沢温泉スキー場', match: /野沢|nozawa/i, center: [138.468, 36.917] }],
     landmarks: [

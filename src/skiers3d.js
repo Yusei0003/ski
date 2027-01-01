@@ -16,7 +16,8 @@ const skiers3d = (() => {
   const LIGHT = { reach: 260, limit: 36 }; // 動きが重い端末で使う値
   const GAP = { novice: 32, easy: 32, intermediate: 40, advanced: 70, expert: 110 }; // 1 人あたりのコースの長さ (m)
   const STEP = 8; // コースの線を区切る間隔 (m)
-  const SIDE = 10; // 地面の傾きを見る、線からの距離 (m)
+  const SIDE = 12; // 地面の傾きを見る、線からの距離 (m)
+  const SPREAD = 16; // コースが広くても、線からこれより遠くは滑らない (m)
   const SKIP = /backcountry|^no$/;
   const JACKETS = ['#c8352e', '#1f3f78', '#e0a21b', '#1e7f86', '#eceff2', '#22262b', '#e0662a', '#6b3f86', '#5f6b3a', '#63a7d6', '#d9527a', '#3a8f4f'];
   const PANTS = ['#23272c', '#23272c', '#5b6168', '#c9b48c', '#243a5e', '#e6e8ea', '#4b3b31'];
@@ -192,7 +193,7 @@ const skiers3d = (() => {
 
   // ------------------------------------------------------------------ コース
 
-  // 線を STEP ごとの点に分け、角を丸める
+  // 線を STEP ごとの点に分け、角を丸める。点は [x, z, 線から左右へ滑れる幅]
   function resample(pts) {
     const out = [pts[0]];
     let left = STEP;
@@ -200,7 +201,7 @@ const skiers3d = (() => {
       let [a, b] = [pts[i - 1], pts[i]];
       let len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       while (len >= left) {
-        a = [a[0] + ((b[0] - a[0]) * left) / len, a[1] + ((b[1] - a[1]) * left) / len];
+        a = a.map((v, k) => v + ((b[k] - v) * left) / len);
         len -= left;
         out.push(a);
         left = STEP;
@@ -208,7 +209,7 @@ const skiers3d = (() => {
       left -= len;
     }
     for (let pass = 0; pass < 3; pass++) {
-      for (let i = 1; i < out.length - 1; i++) out[i] = [0, 1].map((k) => (out[i - 1][k] + out[i][k] * 2 + out[i + 1][k]) / 4);
+      for (let i = 1; i < out.length - 1; i++) out[i] = out[i].map((v, k) => (out[i - 1][k] + v * 2 + out[i + 1][k]) / 4);
     }
     return out;
   }
@@ -231,7 +232,7 @@ const skiers3d = (() => {
       const { kind, difficulty, grooming, lit, litClip } = f.properties;
       const gap = GAP[difficulty] || (difficulty ? 0 : 60);
       if (kind !== 'run' || f.geometry.type !== 'LineString' || !gap || SKIP.test(grooming)) continue;
-      const pts = resample(f.geometry.coordinates.map(flat));
+      const pts = resample(pistes.sidesOf(f.geometry.coordinates).map(({ at, left, right }) => [...flat(at), Math.min(left, right, SPREAD) - 2]));
       if (pts.length < 12) continue; // 短すぎる線
       const [xs, zs] = [0, 1].map((k) => pts.map((p) => p[k]));
       const length = (pts.length - 1) * STEP;
@@ -247,7 +248,7 @@ const skiers3d = (() => {
           turn,
           wave: turn * between(7, 11), // ターン 1 往復で進む長さ (m)
           phase: between(0, Math.PI * 2),
-          lane: between(-5, 5),
+          lane: between(-1, 1), // コースのどのあたりを滑るか (-1 = 左端, 1 = 右端)
           rest: random() < 0.3 ? between(6, 16) : 0, // 途中で立ち止まる時間 (秒)
           ride: between(18, 45), // 次に立ち止まるまでの時間 (秒)
           clock: between(0, 50),
@@ -303,6 +304,14 @@ const skiers3d = (() => {
         down: ((ground[i + 1][1] - ground[i][1]) / STEP) * exag, // 進む向きの傾き
         across: ((r - l) / (SIDE * 2)) * exag, // 右へ向かう傾き
       };
+    }
+
+    // ターンの幅と、線から右へ離れる距離。狭い所では小さく回る
+    function weave(course, person) {
+      const room = course.pts[Math.min(course.pts.length - 1, Math.round(person.at / STEP))][2];
+      const turn = Math.min(person.turn, Math.max(0.8, room));
+      const angle = (person.at / person.wave) * Math.PI * 2 + person.phase;
+      return { turn, angle, offset: person.lane * Math.max(0, room - turn) + Math.sin(angle) * turn };
     }
 
     const group = new THREE.Group();
@@ -389,21 +398,21 @@ const skiers3d = (() => {
           person.go += Math.max(-dt * 0.8, Math.min(dt * 0.5, wanted - person.go));
           person.at = (person.at + person.pace * person.go * dt) % course.length;
           if (person.rank > crowd) continue;
-          const a = (person.at / person.wave) * Math.PI * 2 + person.phase;
-          const p = place(course, person.at, person.lane + Math.sin(a) * person.turn, exag);
+          const way = weave(course, person);
+          const p = place(course, person.at, way.offset, exag);
           const d = Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z);
           if (d > reach || d < 3.5) continue; // 自分と重なる人は出さない
           if (look.night && course.clip && Math.hypot(p.x - course.clip[0], p.z - course.clip[1]) > course.clip[2]) continue;
-          near.push({ course, person, p, d, a });
+          near.push({ course, person, p, d, way });
         }
       }
       near.sort((a, b) => a.d - b.d);
       near.length = Math.min(near.length, limit);
       const counts = [0, 0];
-      for (const { course, person, p, d, a } of near) {
+      for (const { course, person, p, d, way: { turn, angle } } of near) {
         const k = (Math.PI * 2) / person.wave;
-        const bend = Math.cos(a) * person.turn * k * (0.35 + 0.65 * person.go) + (1 - person.go) * 1.6; // 止まるときは横を向く
-        const curve = -Math.sin(a) * person.turn * k * k; // 曲がる強さ
+        const bend = Math.cos(angle) * turn * k * (0.35 + 0.65 * person.go) + (1 - person.go) * 1.6; // 止まるときは横を向く
+        const curve = -Math.sin(angle) * turn * k * k; // 曲がる強さ
         const lean = Math.max(-0.6, Math.min(0.6, Math.atan((curve * (person.pace * person.go) ** 2) / 9.8)));
         const ends = Math.min(person.at, course.length - person.at) / 14;
         const shown = Math.min(1, ends, (reach - d) / (reach * 0.15), (d - 3.5) / 2);

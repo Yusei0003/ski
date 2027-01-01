@@ -44,6 +44,9 @@ const LIFT_TYPES = {
 // 地形。国土地理院の標高タイルを、冬は雪で変わった形にして渡す (ground.js)
 maplibregl.addProtocol('gsidem', async ({ url }, { signal }) => ({ data: await ground.mapTile(url, signal) }));
 
+// 雪の白さ。コースは実際の幅で、木の無い所はうすく白くする (snowcover.js)
+maplibregl.addProtocol('snowcover', async ({ url }) => ({ data: await snowcover.tile(url) }));
+
 // ---------------------------------------------------------------------------
 // 国土地理院 シームレス空中写真。縮尺の小さいタイル (z13 以下) は別の衛星画像で、森が青緑色に写っている。
 // そのままだと遠くの山だけ色が変わるので、近くの航空写真の緑に寄せる
@@ -227,6 +230,7 @@ function smoothLine(points) {
 // コースの線のつなぎ替え (courseFixes) もここで行う。
 // 一覧・地図の線・立体のワイヤーや乗り場の名前がすべて同じ結果になるよう、データを読んだ直後にここを通す。
 function withCorrections(id, osm) {
+  pistes.add(id, osm.elements);
   const resort = window.RESORTS.find((r) => r.id === id) || {};
   const { closedLifts = {}, renewedLifts = {}, ignoredOutlines = [] } = resort;
   const elements = [...withNewLifts(resort), ...withParkLines(resort)];
@@ -345,14 +349,14 @@ function readBundle(id) {
     const data = window.SKI_DATA?.[id];
     return data?.elements?.length ? withCorrections(id, data) : null;
   };
-  const data = loaded();
-  if (data) return Promise.resolve(data);
+  const widths = pistes.load(id); // コースの幅。線と同じときに使うので、一緒に読む
+  if (window.SKI_DATA?.[id]) return widths.then(loaded);
   return new Promise((resolve) => {
     const script = document.createElement('script');
     // 公開サーバーでは古いデータがキャッシュされ続けないよう1時間ごとに URL を変える
     const bust = location.protocol === 'file:' ? '' : `?h=${Math.floor(Date.now() / 3600000)}`;
     script.src = `data/${id}.js${bust}`;
-    script.onload = () => resolve(loaded());
+    script.onload = () => resolve(widths.then(loaded));
     script.onerror = () => resolve(null);
     document.head.appendChild(script);
   });
@@ -728,10 +732,11 @@ function applyLook(changes = {}) {
     if (current) buildings3d.load(current.resort, true); // 木や建物も、新しい地面に置き直す
   }
   paint('background', { 'background-color': look.ground });
+  $('map').style.background = look.sky['fog-color']; // 遠くの地形がまだ読めていない所に透けて見える色
   paint('photo', look.photo);
-  for (const id of ['snow-shade', 'run-areas-snow', 'runs-snow']) map.setLayoutProperty(id, 'visibility', look.winter ? 'visible' : 'none');
-  paint('run-areas-snow', { 'fill-color': look.piste });
-  paint('runs-snow', { 'line-color': look.piste });
+  for (const id of ['snow-cover', 'snow-shade']) map.setLayoutProperty(id, 'visibility', look.winter ? 'visible' : 'none');
+  snowcover.setColors(look.piste, look.ground);
+  showSnow();
   paint('runs-casing', { 'line-color': look.casing });
   paint('snow-shade', look.snowShade);
   map.setLayoutProperty('sun-shade', 'visibility', look.sunShade ? 'visible' : 'none');
@@ -748,6 +753,14 @@ function applyLook(changes = {}) {
   $('people').hidden = $('hud-people').hidden = !look.winter; // 人が滑るのは冬だけ
   snowfall.setSeason(scenery.season, scenery.weather === 'storm');
   if (typeof buildings3d !== 'undefined') buildings3d.setLook(look);
+}
+
+// 雪の白さを、今のコース・木・色で塗り直す
+let shownSnow = snowcover.url; // 地図を作ったときに渡したもの
+function showSnow() {
+  if (shownSnow === snowcover.url) return;
+  shownSnow = snowcover.url;
+  map.getSource('snow-cover').setTiles([snowcover.url]);
 }
 
 // 地形と陰影を、今のエリアと季節の形で読み直す
@@ -821,6 +834,7 @@ const map = new maplibregl.Map({
         maxzoom: 14,
         encoding: 'mapbox',
       },
+      'snow-cover': { type: 'raster', tiles: [snowcover.url], tileSize: 256, minzoom: 10, maxzoom: snowcover.MAX_ZOOM },
       ski: {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
@@ -832,6 +846,7 @@ const map = new maplibregl.Map({
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': '#f4f7fa' } },
       { id: 'photo', type: 'raster', source: 'photo', paint: atmosphere.describe(scenery).photo },
+      { id: 'snow-cover', type: 'raster', source: 'snow-cover', paint: { 'raster-fade-duration': 0 } },
       {
         id: 'snow-shade',
         type: 'hillshade',
@@ -844,33 +859,19 @@ const map = new maplibregl.Map({
           'hillshade-illumination-direction': 315,
         },
       },
-      // 冬: 圧雪されたゲレンデ (林の中の白い帯)
-      {
-        id: 'run-areas-snow',
-        type: 'fill',
-        source: 'ski',
-        filter: ['==', ['get', 'kind'], 'run-area'],
-        paint: { 'fill-color': '#ffffff', 'fill-opacity': 0.75 },
-      },
-      {
-        id: 'runs-snow',
-        type: 'line',
-        source: 'ski',
-        filter: ['any', ['==', ['get', 'kind'], 'run-bed'], ['all', ['==', ['get', 'kind'], 'run'], ['!', ['get', 'winding']]]],
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': '#ffffff',
-          'line-width': ['interpolate', ['exponential', 2], ['zoom'], 12, 3, 16, 40, 19, 320],
-          'line-blur': ['interpolate', ['exponential', 2], ['zoom'], 12, 1, 16, 12, 19, 96],
-          'line-opacity': 0.9,
-        },
-      },
       {
         id: 'run-areas',
         type: 'fill',
         source: 'ski',
         filter: ['==', ['get', 'kind'], 'run-area'],
-        paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.18 },
+        paint: {
+          'fill-color': ['get', 'color'],
+          // 上級の黒は、濃いと雪が灰色に見える。圧雪しない面は林の中のツリーランなので、塗らない (押して選ぶことはできる)。
+          // 滑っているときのように近くでは、雪の色だけを見せる
+          'fill-opacity': ['interpolate', ['linear'], ['zoom'],
+            15, ['case', ['==', ['get', 'grooming'], 'backcountry'], 0, ['==', ['get', 'color'], DIFFICULTY.advanced.color], 0.05, 0.18],
+            16.5, 0],
+        },
       },
       // 朝日・夕日のときの、斜面の日なたと日かげ
       {
@@ -1358,6 +1359,9 @@ async function selectResort(resort) {
   areaMarkers = [];
   ground.enter(resort);
   showGround();
+  snowcover.setCourses([]);
+  snowcover.setWoods(null);
+  showSnow();
   buildings3d.load(resort); // 建物の立体表示 (buildings.js、対応エリアのみ)
 
   const cached = readCache(resort.id);
@@ -1428,6 +1432,8 @@ async function selectResort(resort) {
   if (scenery.time === 'night') applyLook(); // 夜の暗さは、ナイターのあるスキー場かどうかで変わる
 
   map.getSource('ski').setData({ type: 'FeatureCollection', features });
+  snowcover.setCourses(features);
+  showSnow();
   nameSections(runs, lifts);
   fitArea();
 

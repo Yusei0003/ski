@@ -34,11 +34,15 @@ const startup = (() => {
   const scripts = [
     'src/resorts.js',
     'data/lamps.js',
+    'data/jump-ground.js',
     'src/parks.js',
     'src/osm-query.js',
     'src/routes.js',
     'src/atmosphere.js',
+    'src/pistes.js',
+    'src/jumphill3d.js',
     'src/ground.js',
+    'src/snowcover.js',
     'src/night3d.js',
     'src/app.js',
     'src/lifts3d.js',
@@ -52,6 +56,7 @@ const startup = (() => {
     'src/juhyo3d.js',
     'src/landmarks3d.js',
     'src/park3d.js',
+    'src/models3d.js',
     'src/buildings.js',
     'src/compare.js',
   ];

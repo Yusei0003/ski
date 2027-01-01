@@ -3,96 +3,296 @@
 //
 // lifts3d.js が作ったワイヤーに沿って、上り → 山頂の折り返し → 下り → 麓の折り返し、と回り続ける。
 //   大きさ … OpenStreetMap の定員 (aerialway:occupancy)。フード付き (aerialway:bubble) はフードも付ける
+//   形と色 … resorts.js の liftLooks (公式サイトの写真で確かめたもの)。書いていないリフトは、よくある形と地味な色
 //   速さ   … 所要時間 (aerialway:duration) があればそこから、無ければ種類ごとの標準
 //   間隔   … データに無いので、種類ごとの標準。景色が見やすいように、数は実際の半分ほどにしている (THIN)
 // 「乗ってみる」の間は、乗っているリフトのいすを、カメラと同じ速さで動かす。
-// 近くのリフトだけを、同じ形をまとめて描く (InstancedMesh)。描画は buildings.js が受け持つ。
+// 近くのリフトだけを、同じ形をまとめて描く (InstancedMesh)。遠いものは、角の少ない形に替える。描画は buildings.js が受け持つ。
 // ---------------------------------------------------------------------------
 
 const carriers3d = (() => {
   const REACH = 1200; // いすを描く範囲 (m)
+  const NEAR = 220; // これより近いものを、細かい形で描く (m)
   const THIN = 2; // いすの間隔を標準の何倍にするか
   const LIMIT = 1200; // 1 つの形で一度に描く数の上限
-  const PAINTS = ['#d5dbe0', '#c8372d', '#2f6db5', '#e8e4da', '#3a4650', '#e0a526']; // ゴンドラの色 (リフトごと)
 
   // ------------------------------------------------------------------ 形
-  // 進む向きを +x、右を +z、ワイヤーを y = 0 とする
+  // 進む向きを +x、右 (支柱と反対側) を +z、ワイヤーを y = 0 とする
 
-  function shapeOf(THREE, type) {
-    const buf = { pos: [], nor: [], col: [] };
+  // 箱形の乗り物。rings は上から下へ [高さの割合, 大きさの割合]、bands はその間の塗り分け (glass は窓)
+  const FORMS = {
+    // 丸みのある新しいゴンドラ。ほぼ全面が窓
+    round: {
+      size: (seats) => [1.5 + 0.07 * seats, 1.5 + 0.055 * seats, 2.25],
+      drop: 1.75,
+      corner: 0.42,
+      panels: 2,
+      rings: [[0, 0.62], [0.05, 0.8], [0.2, 0.94], [0.48, 1], [0.7, 0.99], [0.88, 0.88], [1, 0.68]],
+      bands: ['roof', 'glass', 'glass', 'glass', 'belt', 'base'],
+    },
+    // 角のある、これまでのゴンドラ。腰から下が塗ってある
+    box: {
+      size: (seats) => [1.2 + 0.1 * seats, 1.35 + 0.07 * seats, 2.1],
+      drop: 1.65,
+      corner: 0.2,
+      panels: 2,
+      rings: [[0, 0.72], [0.05, 0.87], [0.12, 0.9], [0.54, 1], [0.64, 1], [0.92, 0.87], [1, 0.72]],
+      bands: ['roof', 'frame', 'glass', 'belt', 'body', 'base'],
+    },
+    // 4 人乗りの、縦に長い小さなゴンドラ
+    tall: {
+      size: () => [1.3, 1.3, 2.05],
+      drop: 1.6,
+      corner: 0.1,
+      panels: 1,
+      rings: [[0, 0.82], [0.05, 0.97], [0.12, 1], [0.52, 1], [0.6, 1], [0.94, 0.97], [1, 0.85]],
+      bands: ['roof', 'frame', 'glass', 'frame', 'body', 'base'],
+    },
+    // 2 本のワイヤーにつかまる、幅の広いゴンドラ
+    funitel: {
+      size: () => [2.9, 2.5, 2.5],
+      drop: 1.9,
+      corner: 0.3,
+      panels: 3,
+      rings: [[0, 0.78], [0.05, 0.9], [0.12, 0.93], [0.58, 1], [0.66, 1], [0.92, 0.86], [1, 0.7]],
+      bands: ['roof', 'frame', 'glass', 'belt', 'body', 'base'],
+    },
+    // ロープウェイの大きな箱
+    ropeway: {
+      size: (seats) => [3.6 + 0.032 * seats, 2.1 + 0.011 * seats, 2.5],
+      drop: 4.2,
+      corner: 0.25,
+      panels: 5,
+      rings: [[0, 0.9], [0.06, 0.98], [0.14, 1], [0.52, 1], [0.6, 1], [0.8, 0.98], [1, 0.84]],
+      bands: ['roof', 'frame', 'glass', 'belt', 'body', 'base'],
+    },
+  };
+  // 腰板に書く文字の線。幅 0.72・高さ 1 の枠の中の折れ線
+  const GLYPHS = {
+    A: [[[0, 0], [0.36, 1], [0.72, 0]], [[0.16, 0.34], [0.56, 0.34]]],
+    P: [[[0.06, 0], [0.06, 0.94], [0.62, 0.94], [0.62, 0.45], [0.06, 0.45]]],
+    I: [[[0.14, 0], [0.14, 1]]],
+  };
+  const ROPES = 1.6; // 2 本のワイヤーの、中心からの距離 (lifts3d.js の funitel と同じ)
+
+  // 1 台分の形。fine: 近くで見る細かい形か。{ solid, glass } (glass は透ける窓。遠くの形には無い)
+  function shapeOf(THREE, type, fine) {
+    const solid = { pos: [], nor: [], col: [] };
+    const glass = { pos: [], nor: [], col: [] };
     const color = (hex) => new THREE.Color(hex);
-    const steel = color('#6d767e');
-    const dark = color('#2f353b');
-    const box = (x, y, z, length, width, height, c, top) => lifts3d.pushBox(buf, [x, y, z], [1, 0], length, width, height, c, top);
-    const pole = (p, q, r, c = steel) => lifts3d.pushPole(buf, p, q, r, r, c, 5);
-    box(0, -0.05, 0, 0.45, 0.16, 0.22, dark); // ワイヤーをつかむ金具
+    const box = (x, y, z, length, width, height, c, top) => lifts3d.pushBox(solid, [x, y, z], [1, 0], length, width, height, c, top);
+    // 曲がった棒。[x, y, z] の点を順につなぐ
+    const rod = (points, r, c, sides = fine ? 6 : 3) => {
+      for (let i = 1; i < points.length; i++) lifts3d.pushTube(solid, points[i - 1], points[i], r, c, sides);
+    };
+    const snow = color('#f6f9fc');
 
-    if (type.kind === 'chair') {
-      const w = 0.52 * type.seats + 0.12;
-      const seat = color(type.hood ? '#33404c' : '#2f4a66');
-      pole([0, -2.25, 0], [0, -0.1, 0], 0.045);
-      box(-0.05, -2.25, 0, 0.09, w, 0.09, steel); // 横の棒
+    if (type.kind === 't_bar') {
+      rod([[-0.5, -2.6, 0], [0, -0.1, 0]], 0.03, color('#6d767e'));
+      box(-0.5, -2.6, 0, 0.07, 1.3, 0.07, color('#2f353b'));
+    } else if (type.kind === 'chair') chair();
+    else cabin();
+
+    function chair() {
+      const w = 0.5 * type.seats + 0.14;
+      const steel = color(type.frame);
+      const seat = color(type.seat);
+      const padded = type.seats >= 4; // 4 人乗り以上は、1 人ずつの背もたれ
+      const r = type.seats >= 4 ? 0.045 : 0.035;
+      box(0, -0.06, 0, 0.5, 0.18, 0.24, color('#2b3035')); // ワイヤーをつかむ金具
+      // 支柱を避けて、外側へふくらむ吊り手
+      const arm = [[0, -0.1, 0], [0, -0.35, 0.3], [0, -0.85, 0.36], [0, -1.4, 0.2], [0, -1.8, 0]];
+      rod(fine ? arm : [arm[0], arm[2], arm[4]], r * 1.25, steel);
+      // 角の丸い枠。両わきを通って座面まで下りる
+      const h = w / 2;
+      const side = (s) => [[-0.08, -1.84, s * (h - 0.28)], [-0.1, -1.92, s * (h - 0.08)], [-0.13, -2.12, s * h], [-0.34, -3.0, s * h], [-0.24, -3.32, s * h]];
       for (const s of [-1, 1]) {
-        const z = (s * w) / 2;
-        pole([-0.38, -3.0, z], [-0.05, -2.25, z], 0.03);
-        pole([-0.3, -3.36, z], [-0.38, -3.0, z], 0.03);
-        box(0.02, -3.0, z, 0.62, 0.05, 0.05, steel); // ひじ掛け
+        const p = side(s);
+        rod(fine ? p : [p[1], p[4]], r, steel);
+        if (!fine) continue;
+        rod([p[3], [0.3, -3.02, s * h], [0.34, -3.3, s * h], p[4]], r * 0.8, steel); // ひじ掛けと座面の横
       }
-      box(0, -3.36, 0, 0.52, w, 0.09, seat);
-      box(-0.33, -2.98, 0, 0.08, w, 0.56, seat);
-      box(0.36, -2.93, 0, 0.05, w, 0.05, dark); // 安全バー
+      rod([side(-1)[fine ? 0 : 1], side(1)[fine ? 0 : 1]], r, steel);
+      // 座面と背もたれ
+      box(0.04, -3.34, 0, 0.5, w - 0.06, 0.08, seat);
+      if (!fine) box(-0.3, -2.98, 0, 0.08, w - 0.06, 0.42, seat);
+      else if (padded) {
+        for (let i = 0; i < type.seats; i++) box(-0.29, -2.95, (i - (type.seats - 1) / 2) * 0.5, 0.08, 0.44, 0.46, seat);
+        box(-0.35, -2.95, 0, 0.05, w - 0.04, 0.1, steel);
+      } else {
+        for (const y of [-2.82, -3.08]) box(y < -3 ? -0.3 : -0.34, y, 0, 0.05, w - 0.04, 0.16, seat); // 横に渡した板
+      }
+      if (!fine) {
+        if (type.hood) box(0.2, -2.35, 0, 1.0, w + 0.04, 0.75, color(type.hood));
+        return;
+      }
+      box(-0.4, -2.92, 0, 0.02, 0.2, 0.26, color('#eef0f0')); // 番号の板
+      // 下ろした安全バー。4 人乗り以上は足置きも付く
+      rod([[-0.2, -2.55, -h + 0.05], [0.38, -2.86, -h + 0.05], [0.38, -2.86, h - 0.05], [-0.2, -2.55, h - 0.05]], r * 0.7, steel);
+      if (padded) {
+        for (const z of [-h * 0.5, h * 0.5]) rod([[0.38, -2.86, z], [0.5, -3.78, z]], r * 0.6, steel);
+        rod([[0.5, -3.78, -h * 0.85], [0.5, -3.78, h * 0.85]], r * 0.7, steel);
+      }
       if (type.hood) {
-        // 上げた状態のフード
-        const hood = color('#6f93ad');
-        const arc = [[-0.62, -2.75], [-0.6, -2.3], [-0.32, -1.98], [0.1, -1.88]];
+        // 下ろしたフード
+        const tint = color(type.hood);
+        const arc = [[-0.36, -2.3], [-0.2, -2.0], [0.16, -1.93], [0.5, -2.14], [0.68, -2.5], [0.66, -2.92]];
+        const z = h + 0.03;
         for (let i = 1; i < arc.length; i++) {
           const [a, b] = [arc[i - 1], arc[i]];
-          lifts3d.pushQuad(buf, [...a, -w / 2], [...b, -w / 2], [...b, w / 2], [...a, w / 2], hood, [0, -3, 0]);
+          lifts3d.pushQuad(glass, [...a, -z], [...b, -z], [...b, z], [...a, z], tint, [0, -2.7, 0]);
+          for (const s of [-z, z]) lifts3d.pushQuad(glass, [...a, s], [...b, s], [0.05, -2.62, s], [0.05, -2.62, s], tint, [0, -2.7, 0]);
+        }
+        rod(arc.map(([x, y]) => [x, y, -z]), 0.02, steel);
+        rod(arc.map(([x, y]) => [x, y, z]), 0.02, steel);
+      }
+    }
+
+    function cabin() {
+      const form = FORMS[type.form];
+      const [length, width, tall] = form.size(type.seats);
+      const top = -form.drop;
+      const { label, ...paint } = type.paint; // label: 腰板に書く文字
+      paint.body ??= '#e9ebea';
+      paint.frame ??= paint.body;
+      paint.belt ??= paint.body;
+      paint.roof ??= paint.frame;
+      paint.base ??= '#2b2f33';
+      paint.glass ??= '#1b2530';
+      paint.ink ??= '#14191d';
+      const c = Object.fromEntries(Object.entries(paint).map(([k, v]) => [k, color(v)]));
+      const steel = color(type.paint.arm || '#3a3f44');
+      const center = [0, top - tall / 2, 0];
+      // 高さ t の輪の、辺ごとの両端
+      const corner = form.corner;
+      const at = (t, scale, u, v) => [u * scale, top - tall * t, v * scale];
+      const [L, W] = [length / 2, width / 2];
+      const sides = [
+        { a: [-L + corner, W], b: [L - corner, W], panels: form.panels },
+        { a: [L, W - corner], b: [L, -W + corner], panels: 1 },
+        { a: [L - corner, -W], b: [-L + corner, -W], panels: form.panels },
+        { a: [-L, -W + corner], b: [-L, W - corner], panels: 1 },
+      ];
+      const lerp = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+      let rings = form.rings;
+      let bands = form.bands;
+      if (!fine) {
+        // 遠くの形: 窓・腰・底だけの 3 段
+        const from = bands.indexOf('glass');
+        const to = bands.lastIndexOf('glass') + 1;
+        rings = [rings[0], rings[from], rings[to], rings.at(-1)];
+        bands = ['roof', 'glass', type.form === 'round' ? 'belt' : 'body'];
+      }
+      bands.forEach((band, i) => {
+        const [t0, s0] = rings[i];
+        const [t1, s1] = rings[i + 1];
+        const window = band === 'glass';
+        const quad = (buf, p, q, col) => lifts3d.pushQuad(buf, at(t0, s0, ...p), at(t0, s0, ...q), at(t1, s1, ...q), at(t1, s1, ...p), col, center);
+        sides.forEach((side, k) => {
+          quad(solid, side.b, sides[(k + 1) % 4].a, window ? c.frame : c[band]); // 角
+          if (!window || !fine) return quad(solid, side.a, side.b, window ? c.glass : c[band]);
+          // 窓と、その間の柱
+          const post = 0.05 / Math.hypot(side.b[0] - side.a[0], side.b[1] - side.a[1]);
+          for (let n = 0; n < side.panels; n++) {
+            const [from, to] = [n / side.panels, (n + 1) / side.panels];
+            quad(glass, lerp(side.a, side.b, from + (n ? post : 0)), lerp(side.a, side.b, to - (n < side.panels - 1 ? post : 0)), c.glass);
+            if (n) quad(solid, lerp(side.a, side.b, from - post), lerp(side.a, side.b, from + post), c.frame);
+          }
+        });
+      });
+      // 腰板の文字。読む向きは、外から見て左から右
+      function letters(text, ink) {
+        const n = bands.indexOf('body');
+        const [[t0, s0], [t1, s1]] = [rings[n], rings[n + 1]];
+        const size = (t1 - t0) * tall * 0.5; // 文字の高さ
+        const wide = (text.length * 0.86 - 0.14) * size;
+        const thick = 0.085 * size;
+        for (const { a, b } of sides) {
+          const span = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          const put = ([x, y]) => {
+            const t = t0 + (t1 - t0) * (0.78 - (y * size) / ((t1 - t0) * tall));
+            const s = s0 + ((s1 - s0) * (t - t0)) / (t1 - t0);
+            const [u, v] = lerp(a, b, 0.5 + (x * size - wide / 2) / span);
+            return at(t, s * 1.012, u, v);
+          };
+          [...text].forEach((letter, k) => {
+            for (const line of GLYPHS[letter] || []) {
+              for (let i = 1; i < line.length; i++) {
+                const [[x0, y0], [x1, y1]] = [line[i - 1], line[i]];
+                const len = Math.hypot(x1 - x0, y1 - y0);
+                const [dx, dy] = [((x1 - x0) / len) * thick / size, ((y1 - y0) / len) * thick / size];
+                const corners = [[x0 - dx - dy, y0 - dy + dx], [x1 + dx - dy, y1 + dy + dx], [x1 + dx + dy, y1 + dy - dx], [x0 - dx + dy, y0 - dy - dx]];
+                lifts3d.pushQuad(solid, ...corners.map(([x, y]) => put([x + k * 0.86, y])), ink, center);
+              }
+            }
+          });
         }
       }
-    } else if (type.kind === 't_bar') {
-      pole([-0.5, -2.6, 0], [0, -0.1, 0], 0.03);
-      box(-0.5, -2.6, 0, 0.07, 1.3, 0.07, dark);
-    } else {
-      // ゴンドラ・ロープウェイ: 下の胴, 窓, 屋根
-      const big = type.kind === 'cable_car';
-      const [l, w, h] = big ? [5.4, 2.8, 2.5] : [1.25 + 0.1 * type.seats, 1.95, 2.1];
-      const drop = big ? 4.2 : 1.55; // ワイヤーから屋根まで
-      const white = color('#ffffff');
-      const glass = color('#26323d');
-      pole([0, -drop, 0], [0, -0.1, 0], big ? 0.14 : 0.07, dark);
-      box(0, -drop - 0.09, 0, l * 0.92, w * 0.92, 0.18, white, type.winter ? color('#f6f9fc') : white);
-      box(0, -drop - 0.18 - h * 0.26, 0, l * 0.97, w * 0.97, h * 0.52, glass);
-      for (const [x, z] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
-        box((x * l * 0.96) / 2, -drop - 0.18 - h * 0.26, (z * w * 0.96) / 2, 0.1, 0.1, h * 0.52, white); // 窓の柱
+      // 屋根と床
+      const lid = (t, s, col) => box(0, top - tall * t, 0, length * s * 0.96, width * s * 0.96, 0.06, col, t === 0 && type.winter ? snow : col);
+      lid(0, rings[0][1], c.roof);
+      lid(1, rings.at(-1)[1], c.base);
+
+      if (type.form === 'ropeway') {
+        // 三角の吊り手と、ワイヤーの上を走る台車
+        for (const s of [-1, 1]) rod([[s * length * 0.22, top, 0], [s * 0.35, -0.55, 0]], fine ? 0.13 : 0.16, steel, 4);
+        if (fine) rod([[-length * 0.13, top * 0.55, 0], [length * 0.13, top * 0.55, 0]], 0.08, steel, 4);
+        box(0, -0.25, 0, length * 0.72, 0.5, 0.42, steel);
+      } else if (type.form === 'funitel') {
+        for (const s of [-1, 1]) {
+          box(0, -0.1, s * ROPES, 0.9, 0.22, 0.3, steel);
+          rod([[0, top, s * width * 0.28], [0, top * 0.5, s * ROPES], [0, -0.1, s * ROPES]], 0.08, steel);
+        }
+      } else {
+        box(0, -0.06, 0, 0.62, 0.2, 0.26, steel); // ワイヤーをつかむ金具
+        const arm = [[0, -0.1, 0], [0, -0.3, 0.3], [0, -0.75, 0.38], [0, top * 0.72, 0.2], [0, top, 0]];
+        rod(fine ? arm : [arm[0], arm[2], arm[4]], 0.07, steel);
       }
-      box(0, -drop - 0.18 - h * 0.72, 0, l, w, h * 0.4, white);
-      box(0, -drop - 0.18 - h * 0.96, 0, l * 0.86, w * 0.86, h * 0.08, dark);
-      if (!big) box(0, -drop - 0.3 - h * 0.6, w / 2 + 0.1, l * 0.5, 0.12, h * 0.3, dark); // スキーを入れる枠
+      if (!fine) return;
+      if (label) letters(label, c.ink);
+      if (type.form === 'ropeway') return;
+      box(0, top - 0.08, 0, length * 0.55, 0.3, 0.1, steel); // 屋根の上の枠
+      // 中のいすと、扉の外のスキー入れ
+      for (const s of [-1, 1]) {
+        box(s * length * 0.3, top - tall * 0.68, 0, length * 0.2, width * 0.72, 0.1, color('#3b4147'));
+        // 板を差す細い筒が並ぶ
+        for (const n of [-1, 0, 1]) box(s * length * 0.24 + n * 0.17, top - tall * 0.76, W * 0.96 + 0.05, 0.12, 0.1, tall * 0.3, type.form === 'round' ? c.belt : color('#a4a9ab'));
+      }
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.nor, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
-    return geo;
+
+    const toGeometry = (buf) => {
+      if (!buf.pos.length) return null;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.nor, 3));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
+      return geo;
+    };
+    return { solid: toGeometry(solid), glass: toGeometry(glass) };
   }
 
   // ------------------------------------------------------------------ 動き
 
-  function typeOf(profile, winter) {
-    const { tags, kind } = profile;
-    const seats = parseInt(tags['aerialway:occupancy'], 10);
-    if (kind === 'cable_car') return { kind, winter };
-    if (kind === 't_bar') return { kind };
-    if (kind === 'gondola') return { kind, seats: Math.min(12, Math.max(4, seats || 8)), winter };
-    return { kind: 'chair', seats: Math.min(8, Math.max(1, seats || 2)), hood: tags['aerialway:bubble'] === 'yes' };
+  // そのリフトを回る乗り物の種類。色違いが交互に来るリフトは、順に並べる
+  function typesOf({ tags, kind, look }, winter) {
+    const seats = lifts3d.seatsOf(tags);
+    if (kind === 't_bar') return [{ kind }];
+    const chair = (n, hood) => ({ kind: 'chair', seats: Math.min(8, Math.max(1, n)), frame: look.frame || '#666d73', seat: look.seat || '#2b3035', hood });
+    if (kind !== 'chair_lift') {
+      const form = look.form || { cable_car: 'ropeway', funitel: 'funitel' }[kind] || (seats >= 10 ? 'round' : 'box');
+      const size = form === 'ropeway' ? Math.min(110, seats || 60) : Math.min(12, Math.max(4, seats || 8));
+      const cabins = (look.cabins || [{}]).map((paint) => ({ kind: 'cabin', form, seats: size, paint, winter }));
+      return look.chairs ? cabins.flatMap((c) => [c, chair(look.chairs), chair(look.chairs)]) : cabins;
+    }
+    const hood = look.hood || (tags['aerialway:bubble'] === 'yes' ? '#5b6a76' : undefined);
+    return [chair(seats || 2, hood)];
   }
 
   // 速さ (m/秒) と間隔 (m)
-  function paceOf(profile, type) {
-    const minutes = parseFloat(profile.tags['aerialway:duration']);
-    const measured = minutes > 0 ? profile.upLength / (minutes * 60) : null;
-    const [speed, gap] = { cable_car: [7, null], gondola: [5, 62], t_bar: [2.5, 14] }[type.kind] || (type.seats >= 4 ? [4.5, 27] : [2.2, 13]);
+  function paceOf({ tags, kind, upLength, express }) {
+    const minutes = parseFloat(tags['aerialway:duration']);
+    const measured = minutes > 0 ? upLength / (minutes * 60) : null;
+    const [speed, gap] = { cable_car: [7, null], funitel: [5, 90], gondola: [5, 62], t_bar: [2.5, 14] }[kind] || (express ? [4.5, 27] : [2.2, 13]);
     return { speed: measured ? Math.min(7, Math.max(1.5, measured)) : speed, gap };
   }
 
@@ -100,19 +300,18 @@ const carriers3d = (() => {
   function create(THREE, profiles, winter) {
     const group = new THREE.Group();
     const material = night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-    const meshes = new Map(); // 形の種類 → InstancedMesh
+    const clear = night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.62, depthWrite: false }));
+    const meshes = new Map(); // 形の種類 → { mesh, glass } (glass は同じ場所に描く窓)
     const lifts = profiles.map((p, i) => {
-      const type = typeOf(p, winter);
-      const { speed, gap } = paceOf(p, type);
+      const types = typesOf(p, winter);
+      const { speed, gap } = paceOf(p);
       const total = p.loop.at(-1).s;
       const count = gap ? Math.max(2, Math.round(total / (gap * THIN))) : 2; // ロープウェイは 2 台
       const xs = p.loop.map((q) => q.x);
       const zs = p.loop.map((q) => q.z);
-      const paint = type.kind === 'gondola' || type.kind === 'cable_car' ? PAINTS[i % PAINTS.length] : '#ffffff';
       return {
         key: p.key,
-        id: JSON.stringify(type),
-        type,
+        types: types.map((type) => ({ type, id: JSON.stringify(type) })),
         loop: p.loop,
         upLength: p.upLength,
         speed,
@@ -120,20 +319,26 @@ const carriers3d = (() => {
         count,
         gap: total / count,
         phase: ((i * 0.37) % 1) * (total / count),
-        color: new THREE.Color(paint),
         box: [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)],
       };
     });
 
-    function meshFor(lift) {
-      if (!meshes.has(lift.id)) {
-        const mesh = new THREE.InstancedMesh(shapeOf(THREE, lift.type), material, LIMIT);
-        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(LIMIT * 3), 3);
-        mesh.frustumCulled = false;
-        group.add(mesh);
-        meshes.set(lift.id, mesh);
+    function meshFor({ type, id }, fine) {
+      const key = `${fine ? '近' : '遠'}${id}`;
+      if (!meshes.has(key)) {
+        const shape = shapeOf(THREE, type, fine);
+        const room = lifts.reduce((n, l) => n + (l.types.some((t) => t.id === id) ? l.count : 0), 0);
+        const mesh = new THREE.InstancedMesh(shape.solid, material, Math.min(LIMIT, room));
+        const glass = shape.glass && new THREE.InstancedMesh(shape.glass, clear, 1);
+        if (glass) glass.instanceMatrix = mesh.instanceMatrix;
+        for (const m of [mesh, glass]) {
+          if (!m) continue;
+          m.frustumCulled = false;
+          group.add(m);
+        }
+        meshes.set(key, { mesh, glass, room: Math.min(LIMIT, room), n: 0 });
       }
-      return meshes.get(lift.id);
+      return meshes.get(key);
     }
 
     // 上りのワイヤーの上で (x, z) に一番近い所の、乗り場からの距離
@@ -152,7 +357,7 @@ const carriers3d = (() => {
 
     // eye: カメラの位置 / dt: 前の描画からの秒数 / ride: 乗っているリフト { key, x, z, inside } か null
     function update(eye, dt, ride) {
-      const counts = new Map();
+      for (const entry of meshes.values()) entry.n = 0;
       let drawn = 0;
       for (const lift of lifts) {
         const [x0, x1, z0, z1] = lift.box;
@@ -162,15 +367,11 @@ const carriers3d = (() => {
         else lift.phase += lift.speed * dt;
         lift.phase %= lift.total;
         if (away > REACH) continue;
-        const mesh = meshFor(lift);
-        const m = mesh.instanceMatrix.array;
-        const c = mesh.instanceColor.array;
-        let n = counts.get(mesh) || 0;
         const { loop, total } = lift;
         // 先頭のいすの番号 (距離が 0 に一番近いもの) から順に、線の上を一度だけたどる
         const first = Math.ceil(-lift.phase / lift.gap);
         let j = 1;
-        for (let i = 0; i < lift.count && n < LIMIT; i++) {
+        for (let i = 0; i < lift.count; i++) {
           const s = lift.phase + (first + i) * lift.gap;
           if (s >= total) break;
           while (loop[j].s < s) j++;
@@ -180,35 +381,41 @@ const carriers3d = (() => {
           const x = a.x + (b.x - a.x) * t;
           const y = a.y + (b.y - a.y) * t;
           const z = a.z + (b.z - a.z) * t;
-          if ((x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2 > REACH * REACH) continue;
+          const d = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2;
+          if (d > REACH * REACH) continue;
+          const number = (first + i + lift.count) % lift.count; // 何台目か (色違いの並び)
+          const entry = meshFor(lift.types[number % lift.types.length], d < NEAR * NEAR);
+          if (entry.n >= entry.room) continue;
           const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
           const [fx, fz] = [(b.x - a.x) / len, (b.z - a.z) / len];
-          m.set([fx, 0, fz, 0, 0, 1, 0, 0, -fz, 0, fx, 0, x, y, z, 1], n * 16);
-          c.set([lift.color.r, lift.color.g, lift.color.b], n * 3);
-          n++;
+          entry.mesh.instanceMatrix.array.set([fx, 0, fz, 0, 0, 1, 0, 0, -fz, 0, fx, 0, x, y, z, 1], entry.n * 16);
+          entry.n++;
           drawn++;
         }
-        counts.set(mesh, n);
       }
-      for (const mesh of meshes.values()) {
-        mesh.count = counts.get(mesh) || 0;
-        mesh.visible = mesh.count > 0;
-        if (!mesh.visible) continue;
-        for (const [attr, size] of [[mesh.instanceMatrix, 16], [mesh.instanceColor, 3]]) {
-          attr.clearUpdateRanges();
-          attr.addUpdateRange(0, mesh.count * size);
-          attr.needsUpdate = true;
+      for (const { mesh, glass, n } of meshes.values()) {
+        for (const m of [mesh, glass]) {
+          if (!m) continue;
+          m.count = n;
+          m.visible = n > 0;
         }
+        if (!n) continue;
+        mesh.instanceMatrix.clearUpdateRanges();
+        mesh.instanceMatrix.addUpdateRange(0, n * 16);
+        mesh.instanceMatrix.needsUpdate = true;
       }
       return drawn;
     }
 
     function dispose() {
-      for (const mesh of meshes.values()) {
-        mesh.geometry.dispose();
-        mesh.dispose();
+      for (const { mesh, glass } of meshes.values()) {
+        for (const m of [mesh, glass]) {
+          m?.geometry.dispose();
+          m?.dispose();
+        }
       }
       material.dispose();
+      clear.dispose();
     }
     return { group, update, dispose, lifts };
   }

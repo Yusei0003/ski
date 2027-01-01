@@ -31,6 +31,9 @@ const buildings3d = (() => {
   let liftMesh = null; // lifts3d.build の結果
   let parkData = null; // スノーパークのアイテム (park3d.prepare の結果)
   let parkMesh = null;
+  let jumpMesh = null; // ジャンプ台
+  let modelData = null; // 1 棟ずつ作り込んだ建物 (models3d.prepare の結果)
+  let modelMesh = null;
   let shownResort = null; // 表示中のエリア (resorts.js の 1 件)
   let peakData = null; // 有名な山の標高と写真 (landmarks3d.prepare の結果)
   let peakMeshes = [];
@@ -169,7 +172,9 @@ const buildings3d = (() => {
     for (const b of buildings) {
       const names = [b.tags.name, b.tags['name:ja'], b.tags['name:en']].filter(Boolean).join(' / ');
       b.name = b.tags['name:ja'] || b.tags.name || '';
-      b.override = overrides.find((o) => names && o.match.test(names)) || null;
+      // 名前か番号に当てはまる指定を、上から順に重ねる
+      const own = overrides.filter((o) => (names && o.match?.test(names)) || o.ids?.includes(b.id));
+      b.override = own.length ? Object.assign({}, ...own) : null;
     }
     return { buildings, pois };
   }
@@ -191,7 +196,7 @@ const buildings3d = (() => {
   }
 
   const POI_ICONS = {
-    lift: '🚡', food: '🍴', hotel: '🏨', lodge: '🏡', onsen: '♨️', toilet: '🚻', firstaid: '⛑️', info: 'ℹ️', shop: '🛍️', parking: '🅿️', park: '🏂',
+    lift: '🚡', food: '🍴', hotel: '🏨', lodge: '🏡', onsen: '♨️', toilet: '🚻', firstaid: '⛑️', info: 'ℹ️', shop: '🛍️', parking: '🅿️', park: '🏂', jump: '🎿',
   };
 
   function centroidOf(ring) {
@@ -324,8 +329,28 @@ const buildings3d = (() => {
     return lower.slice(0, -1).concat(upper.slice(0, -1));
   }
 
-  const WALL_COLORS = ['#efe7da', '#e4d6bf', '#c9a57e', '#f2f2ee', '#d8cfc2', '#a8805c', '#e9e2d0'];
-  const ROOF_COLORS = ['#6e2f2a', '#3b4658', '#4e5d45', '#5d4b3e', '#2e3440', '#7a5a3a'];
+  // 壁の材質ごとの、壁と屋根の色。OSM に色が無い建物は、この中から建物ごとに決まったものを選ぶ
+  const STYLES = {
+    concrete: { walls: ['#e6dfd0', '#d8ccb6', '#efece5', '#c9bda9', '#b4937a', '#aaa59c', '#e2d5bd'], roofs: ['#8f8d88', '#a5a29b', '#77787a', '#6a5a50'] }, // ホテル・センターハウス
+    wood: { walls: ['#5e4636', '#73543c', '#4b3b30', '#8a6b4c', '#4d4640', '#e3d9c6'], roofs: ['#5b2f2a', '#3a4150', '#3f4a3b', '#4b3d33', '#2c3038'] }, // ロッジ・山小屋
+    house: { walls: ['#d8cfbf', '#c6bcab', '#b3a189', '#e4dfd4', '#8d8881', '#a48a6d', '#77675a', '#c9cdcd', '#5b5753'], roofs: ['#6e2f2a', '#3b4658', '#4e5d45', '#5d4b3e', '#2e3440', '#6f7478'] }, // 住宅 (サイディング)
+    metal: { walls: ['#8d959c', '#b6bcc0', '#6b7278', '#5a646e', '#a29a8c', '#d3d6d6'], roofs: ['#7b848a', '#4b6884', '#84463c', '#5c6166'] }, // リフトの駅・車庫・倉庫 (鉄板)
+  };
+  const METAL_KINDS = /^(industrial|warehouse|garage|garages|shed|service|hangar|transportation|train_station|storage_tank|farm_auxiliary|barn|roof|carport)$/;
+  const LODGE_NAMES = /ロッジ|ロッヂ|ペンション|ヒュッテ|山荘|小屋|コテージ|ログ|民宿|lodge|chalet|pension|cabin|h[uü]tte/i;
+  const STATION_NAMES = /駅|ゴンドラ|ロープウェイ|gondola|station/i;
+  const snowy = 0.55; // 冬、屋根に積もった雪の厚み (m)
+  const thick = 0.25; // 屋根の厚み (m)
+
+  function styleOf(b, kind, area, levels) {
+    const t = b.tags;
+    const names = `${t.name || ''} ${t['name:en'] || ''}`;
+    if (METAL_KINDS.test(kind) || t.aerialway || STATION_NAMES.test(names)) return 'metal';
+    if (/^(chalet|alpine_hut|guest_house|hostel)$/.test(t.tourism) || /^(cabin|hut|hostel)$/.test(kind) || LODGE_NAMES.test(names)) return levels > 3 ? 'concrete' : 'wood';
+    if (levels > 3 || area > 600 || /^(hotel|apartments|retail|commercial|public|school|office|hospital|civic|dormitory)$/.test(kind) || t.tourism === 'hotel') return 'concrete';
+    return 'house';
+  }
+
   const SNOW_ROOF = '#f4f7fb';
 
   // 1棟分の形の情報 (高さ・屋根) を決める
@@ -351,7 +376,7 @@ const buildings3d = (() => {
         roofShape = r < 0.6 ? 'gabled' : 'hipped';
       } else roofShape = 'flat';
     }
-    if (roofShape !== 'flat' && !rectangular) roofShape = 'flat';
+    if ((roofShape !== 'flat' && !rectangular) || ov.slope) roofShape = 'flat';
     const short = Math.min(boxW, boxD);
     let roofHeight = 0;
     if (roofShape !== 'flat') {
@@ -359,6 +384,7 @@ const buildings3d = (() => {
       if (!roofHeight) roofHeight = Math.min(6, Math.max(1.2, short * (roofShape === 'skillion' ? 0.2 : 0.32)));
     }
 
+    if (ov.slope) roofHeight = ov.slope.rise; // 形のとおりの屋根を、1 つの向きへ傾ける
     let height = ov.height ?? parseLength(t.height);
     if (height == null) height = OPEN_KINDS.test(kind) ? 4 : levels * levelHeight + roofHeight;
     height = Math.max(height, minHeight + 1);
@@ -372,16 +398,23 @@ const buildings3d = (() => {
 
     const r1 = hash01(b.id + 7);
     const r2 = hash01(b.id + 13);
-    const wall = t['building:colour'] || ov.color || (kind === 'hotel' ? '#ece6da' : WALL_COLORS[Math.floor(r1 * WALL_COLORS.length)]);
-    const roof = look.winter ? SNOW_ROOF : t['roof:colour'] || ROOF_COLORS[Math.floor(r2 * ROOF_COLORS.length)];
+    const style = ov.style || styleOf(b, kind, area, levels);
+    const { walls, roofs } = STYLES[style];
+    const wall = t['building:colour'] || ov.color || walls[Math.floor(r1 * walls.length)];
+    const tiles = t['roof:colour'] || ov.roof || roofs[Math.floor(r2 * roofs.length)];
+    const roof = look.winter ? SNOW_ROOF : tiles;
     const windows = !SMALL_KINDS.test(kind) && !OPEN_KINDS.test(kind) && kind !== 'greenhouse';
+    // 基礎の上端。斜面の建物では、いちばん低い所の地面から測る (高い側に合わせると、低い側の壁が基礎だらけになる)
+    const foot = Math.min(ground + 0.28 * levelHeight, g.min * exag + 1.2);
     // 窓の段: 基準の地面から1階ずつ (地面より下の段も地下階として同じ模様)
-    return { box, roofShape, roofHeight, wallTop, base, ground, levelHeight, wall, roof, windows, across: t['roof:orientation'] === 'across' };
+    return { box, roofShape, slope: ov.slope, foot, roofHeight, wallTop, base, ground, levelHeight, style, wall, tiles, roof, windows, across: t['roof:orientation'] === 'across' };
   }
+
+  const BLANK = [0.02, 0.86]; // 絵の中の、窓も筋も無い白い所
 
   // 頂点をためる入れ物
   function makeBuffer() {
-    return { pos: [], nor: [], col: [], uv: [] };
+    return { pos: [], nor: [], col: [], uv: [], foot: [] };
   }
 
   // 屋根などの三角形。上向き (垂直な面は center から見て外向き) になるよう、頂点の順番と法線をそろえる。
@@ -411,16 +444,18 @@ const buildings3d = (() => {
       buf.pos.push(p[0], p[1], p[2]);
       buf.nor.push(nx, ny, nz);
       buf.col.push(color.r, color.g, color.b);
-      buf.uv.push(0.02, 0.02); // 窓の無い白い部分
+      buf.uv.push(...BLANK);
+      buf.foot.push(0);
     }
   }
 
   // 壁 (外側向きの法線を明示する)
-  function pushWall(buf, p, q, bottom, top, color, s0, levelHeight, ground, windows, normal) {
+  // foot: 基礎の上端の高さ
+  function pushWall(buf, p, q, bottom, top, color, s0, levelHeight, ground, windows, normal, foot) {
     const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-    const u0 = windows ? s0 / 3.6 : 0.02;
-    const u1 = windows ? (s0 + len) / 3.6 : 0.02;
-    const v = (h) => (windows ? (h - ground) / levelHeight : 0.02);
+    const u0 = windows ? s0 / 3.6 : BLANK[0];
+    const u1 = windows ? (s0 + len) / 3.6 : BLANK[0];
+    const v = (h) => (windows ? (h - ground) / levelHeight : BLANK[1]);
     // ローカル座標: x = 東, y = 上, z = 南
     const A = [p[0], bottom, -p[1]];
     const B = [q[0], bottom, -q[1]];
@@ -439,11 +474,34 @@ const buildings3d = (() => {
       buf.nor.push(normal[0], 0, normal[1]);
       buf.col.push(color.r, color.g, color.b);
       buf.uv.push(uv[0], uv[1]);
+      buf.foot.push(windows ? v(foot) : 0);
     }
   }
 
-  function addBuilding(walls, roofs, b, pts, holes, g, exag) {
+  // 屋根の縁: 点の輪 loop に沿って、屋根の厚みと積もった雪を見せる帯。下は屋根の色、上は雪の色
+  function pushRim(buf, loop, height, low, high) {
+    loop.forEach((a, i) => {
+      const b = loop[(i + 1) % loop.length];
+      const len = Math.hypot(b[0] - a[0], b[2] - a[2]);
+      if (len < 0.05) return;
+      const corners = [[a, 0], [b, 0], [b, height], [a, 0], [b, height], [a, height]];
+      for (const [p, up] of corners) {
+        buf.pos.push(p[0], p[1] + up, p[2]);
+        buf.nor.push(-(b[2] - a[2]) / len, 0, (b[0] - a[0]) / len);
+        const c = up ? high : low;
+        buf.col.push(c.r, c.g, c.b);
+        buf.uv.push(...BLANK);
+        buf.foot.push(0);
+      }
+    });
+  }
+
+  // walls: 材質 → 入れ物
+  function addBuilding(wallsOf, roofs, b, pts, holes, g, exag) {
     const s = shapeOf(b, pts, g, exag);
+    const walls = wallsOf[s.style];
+    const rimColor = new THREE.Color(s.tiles).multiplyScalar(0.55);
+    const lift = look.winter ? thick + snowy : thick; // 屋根の面を、壁の上端からこれだけ上げる
     const wallColor = new THREE.Color(s.wall);
     const roofColor = new THREE.Color(s.roof);
     if (!Number.isFinite(wallColor.r)) wallColor.set('#e8e2d6');
@@ -460,7 +518,7 @@ const buildings3d = (() => {
         const len = Math.hypot(dx, dy);
         if (len < 0.05) continue;
         // 外向きの法線 (東, 北) → ローカル座標 (x, z) = (東, -北)
-        pushWall(walls, p, q, s.base, s.wallTop, wallColor, s0, s.levelHeight, s.ground, s.windows, [dy / len, dx / len]);
+        pushWall(walls, p, q, s.base, s.wallTop, wallColor, s0, s.levelHeight, s.ground, s.windows, [dy / len, dx / len], s.foot);
         s0 += len;
       }
     }
@@ -469,9 +527,24 @@ const buildings3d = (() => {
       const contour = rings[0].map(([x, y]) => new THREE.Vector2(x, y));
       const holeVs = rings.slice(1).map((h) => h.map(([x, y]) => new THREE.Vector2(x, y)));
       const all = [...rings[0], ...rings.slice(1).flat()];
-      const y = s.wallTop + s.roofHeight;
+      // 屋根の高さ。傾けるときは、slope.toward の方角 (度) へ下がる
+      const turn = ((s.slope?.toward ?? 0) * Math.PI) / 180;
+      const along = ([x, y]) => x * Math.sin(turn) + y * Math.cos(turn);
+      const ends = rings[0].map(along);
+      const [far, near] = [Math.max(...ends), Math.min(...ends)];
+      const topAt = (p) => s.wallTop + (s.slope ? (s.roofHeight * (far - along(p))) / (far - near) : s.roofHeight);
+      const point = (p, h) => [p[0], h, -p[1]];
+      pushRim(roofs, rings[0].map((p) => point(p, topAt(p))), lift, rimColor, roofColor);
+      if (s.slope) {
+        const middle = point([0, 1].map((n) => rings[0].reduce((a, p) => a + p[n], 0) / rings[0].length), 0);
+        rings[0].forEach((p, i) => {
+          const q = rings[0][(i + 1) % rings[0].length];
+          pushTri(walls, point(p, s.wallTop), point(q, s.wallTop), point(q, topAt(q)), wallColor, middle);
+          pushTri(walls, point(p, s.wallTop), point(q, topAt(q)), point(p, topAt(p)), wallColor, middle);
+        });
+      }
       for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(contour, holeVs)) {
-        pushTri(roofs, [all[i][0], y, -all[i][1]], [all[j][0], y, -all[j][1]], [all[k][0], y, -all[k][1]], roofColor);
+        pushTri(roofs, ...[i, j, k].map((n) => point(all[n], topAt(all[n]) + lift)), roofColor);
       }
       return;
     }
@@ -503,18 +576,21 @@ const buildings3d = (() => {
     const c3 = at(maxU, maxV, y0);
     const c4 = at(minU, maxV, y0);
     const halfD = (maxV - minV) / 2;
+    const up = ([x, y, z]) => [x, y + lift, z];
     const center = at((minU + maxU) / 2, midV, y0);
 
     if (s.roofShape === 'pyramidal' || s.roofShape === 'dome') {
       const apex = at((minU + maxU) / 2, midV, y1);
-      for (const [p, q] of [[c1, c2], [c2, c3], [c3, c4], [c4, c1]]) pushTri(roofs, p, q, apex, roofColor);
+      for (const [p, q] of [[c1, c2], [c2, c3], [c3, c4], [c4, c1]]) pushTri(roofs, up(p), up(q), up(apex), roofColor);
+      pushRim(roofs, [c1, c2, c3, c4], lift, rimColor, roofColor);
       return;
     }
     if (s.roofShape === 'skillion') {
       const h3 = at(maxU, maxV, y1);
       const h4 = at(minU, maxV, y1);
-      pushTri(roofs, c1, c2, h3, roofColor);
-      pushTri(roofs, c1, h3, h4, roofColor);
+      pushTri(roofs, up(c1), up(c2), up(h3), roofColor);
+      pushTri(roofs, up(c1), up(h3), up(h4), roofColor);
+      pushRim(roofs, [c1, c2, h3, h4], lift, rimColor, roofColor);
       pushTri(walls, at(minU, minV, y0), at(minU, maxV, y0), h4, wallColor, center);
       pushTri(walls, at(maxU, minV, y0), at(maxU, maxV, y0), h3, wallColor, center);
       return;
@@ -523,34 +599,53 @@ const buildings3d = (() => {
     const inset = s.roofShape === 'gabled' ? 0 : Math.min(halfD, (maxU - minU) / 2 - 0.1);
     const r1 = at(minU + inset, midV, y1);
     const r2 = at(maxU - inset, midV, y1);
-    pushTri(roofs, c1, c2, r2, roofColor);
-    pushTri(roofs, c1, r2, r1, roofColor);
-    pushTri(roofs, c4, c3, r2, roofColor);
-    pushTri(roofs, c4, r2, r1, roofColor);
+    pushTri(roofs, up(c1), up(c2), up(r2), roofColor);
+    pushTri(roofs, up(c1), up(r2), up(r1), roofColor);
+    pushTri(roofs, up(c4), up(c3), up(r2), roofColor);
+    pushTri(roofs, up(c4), up(r2), up(r1), roofColor);
+    pushRim(roofs, s.roofShape === 'gabled' ? [c1, c2, r2, c3, c4, r1] : [c1, c2, c3, c4], lift, rimColor, roofColor);
     if (s.roofShape === 'gabled') {
       // 妻側の三角の壁 (軒の位置まで)
       pushTri(walls, c1, c4, r1, wallColor, center);
       pushTri(walls, c2, c3, r2, wallColor, center);
     } else {
-      pushTri(roofs, c1, c4, r1, roofColor);
-      pushTri(roofs, c2, c3, r2, roofColor);
+      pushTri(roofs, up(c1), up(c4), up(r1), roofColor);
+      pushTri(roofs, up(c2), up(c3), up(r2), roofColor);
     }
   }
 
-  // 窓の模様 (1階分 × 3.6m を1枚にして繰り返す)。色は頂点色を掛ける
-  function windowTexture() {
+  // 壁の絵の窓の場所 [左, 右, 下, 上] (1 階分 × 3.6m の中の割合)。夜に灯る窓も同じ場所になる
+  const WINDOWS = { concrete: [0.14, 0.86, 0.34, 0.74], wood: [0.27, 0.73, 0.38, 0.72], house: [0.3, 0.72, 0.4, 0.72], metal: [0.1, 0.9, 0.56, 0.74] };
+
+  // 壁の絵 (1階分 × 3.6m を1枚にして繰り返す)。色は頂点色を掛ける
+  function wallTexture(style) {
+    const size = 128;
     const c = document.createElement('canvas');
-    c.width = 64;
-    c.height = 64;
+    c.width = c.height = size;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, 64, 64);
-    ctx.fillStyle = '#66768a';
-    ctx.fillRect(16, 18, 32, 22);
-    ctx.fillStyle = '#8fa0b3'; // 空が映った上の方
-    ctx.fillRect(16, 18, 32, 7);
-    ctx.fillStyle = '#e4e0d8';
-    ctx.fillRect(13, 40, 38, 3); // 窓の下の縁
+    const rect = (x0, x1, y0, y1, color) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(x0 * size), Math.round((1 - y1) * size), Math.max(1, Math.round((x1 - x0) * size)), Math.max(1, Math.round((y1 - y0) * size)));
+    };
+    rect(0, 1, 0, 1, '#ffffff');
+    // 板の継ぎ目・鉄板の筋・階の境
+    if (style === 'wood') for (let y = 0; y < 1; y += 1 / 12) rect(0, 1, y, y + 0.015, 'rgba(0,0,0,0.3)');
+    if (style === 'house') for (let y = 0; y < 1; y += 1 / 8) rect(0, 1, y, y + 0.01, 'rgba(0,0,0,0.13)');
+    if (style === 'metal') for (let x = 1 / 24; x < 1; x += 1 / 12) rect(x, x + 0.025, 0, 1, 'rgba(0,0,0,0.2)');
+    if (style === 'concrete') {
+      rect(0, 1, 0, 0.035, 'rgba(0,0,0,0.25)');
+      rect(0, 1, 0.035, 0.07, 'rgba(0,0,0,0.08)');
+    }
+    const [l, r, b, t] = WINDOWS[style];
+    const frame = { concrete: '#8b8f92', wood: '#f2ede2', house: '#dfe2e3', metal: '#5b6166' }[style];
+    rect(l - 0.025, r + 0.025, b - 0.03, t + 0.025, frame);
+    rect(l, r, b, t, '#56667a');
+    rect(l, r, b + (t - b) * 0.62, t, '#8497ab'); // 空が映った上の方
+    rect(l, l + (r - l) * 0.16, b, t, 'rgba(235,232,222,0.5)'); // 寄せたカーテン
+    const panes = { concrete: [0.33, 0.67], wood: [0.5], house: [0.5], metal: [0.25, 0.5, 0.75] }[style];
+    for (const p of panes) rect(l + (r - l) * p - 0.008, l + (r - l) * p + 0.008, b, t, frame);
+    if (style === 'wood') rect(l, r, (b + t) / 2 - 0.008, (b + t) / 2 + 0.008, frame);
+    rect(l - 0.04, r + 0.04, b - 0.05, b - 0.025, 'rgba(0,0,0,0.28)'); // 窓の下の影
     const tex = new THREE.CanvasTexture(c);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -564,10 +659,11 @@ const buildings3d = (() => {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.nor, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
+    if (buf.foot.some(Boolean)) geo.setAttribute('foot', new THREE.Float32BufferAttribute(buf.foot, 1));
     return geo;
   }
 
-  let wallTexture = null;
+  let wallTextures = null; // 材質 → 絵
 
   function rebuild() {
     if (!THREE || !scene) return;
@@ -578,6 +674,8 @@ const buildings3d = (() => {
     }
     rebuildLifts();
     rebuildPark();
+    rebuildJump();
+    rebuildModels();
     rebuildPeaks();
     if (!state?.ground) {
       map.triggerRepaint();
@@ -585,7 +683,7 @@ const buildings3d = (() => {
     }
     const exag = map.getTerrain()?.exaggeration ?? 1;
     const project = makeProjector(origin);
-    const walls = makeBuffer();
+    const walls = Object.fromEntries(Object.keys(STYLES).map((style) => [style, makeBuffer()]));
     const roofs = makeBuffer();
     state.parsed.buildings.forEach((b, i) => {
       const g = state.ground[i];
@@ -594,10 +692,12 @@ const buildings3d = (() => {
       const holes = b.inners.map((h) => h.map(project));
       addBuilding(walls, roofs, b, pts, holes, g, exag);
     });
-    wallTexture ||= windowTexture();
+    wallTextures ||= Object.fromEntries(Object.keys(STYLES).map((style) => [style, wallTexture(style)]));
     const group = new THREE.Group();
     group.add(
-      new THREE.Mesh(toGeometry(walls), night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, map: wallTexture, side: THREE.DoubleSide }), { windows: true })),
+      ...Object.entries(walls)
+        .filter(([, buf]) => buf.pos.length)
+        .map(([style, buf]) => new THREE.Mesh(toGeometry(buf), night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, map: wallTextures[style], side: THREE.DoubleSide }), { windows: WINDOWS[style] }))),
       new THREE.Mesh(toGeometry(roofs), night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))),
     );
     mesh = group;
@@ -627,6 +727,7 @@ const buildings3d = (() => {
       liftMesh.group.traverse((o) => {
         o.geometry?.dispose();
         o.material?.dispose();
+        if (o.isInstancedMesh) o.dispose();
       });
       liftMesh = null;
       scene.remove(carriers.group);
@@ -656,6 +757,29 @@ const buildings3d = (() => {
     scene.add(parkMesh.group);
   }
 
+  function rebuildJump() {
+    if (jumpMesh) {
+      scene.remove(jumpMesh.group);
+      jumpMesh.dispose();
+      jumpMesh = null;
+    }
+    const hill = jumphill3d.of(shownResort);
+    if (!hill) return;
+    jumpMesh = jumphill3d.build(THREE, hill, makeProjector(origin), map.getTerrain()?.exaggeration ?? 1, look);
+    scene.add(jumpMesh.group);
+  }
+
+  function rebuildModels() {
+    if (modelMesh) {
+      scene.remove(modelMesh.group);
+      modelMesh.dispose();
+      modelMesh = null;
+    }
+    if (!modelData?.length) return;
+    modelMesh = models3d.build(THREE, modelData, makeProjector(origin), map.getTerrain()?.exaggeration ?? 1, look);
+    scene.add(modelMesh.group);
+  }
+
   function setSnowSurface(next) {
     if (snowSurface) {
       scene.remove(snowSurface.mesh);
@@ -680,6 +804,7 @@ const buildings3d = (() => {
     sun.color.set(look.sun.color);
     sun.intensity = look.sun.power;
     ambient.color.set(look.ambient.sky);
+    ambient.groundColor.set(look.winter && !look.night ? '#cfd7e2' : '#8a8f96'); // 下からの照り返し。昼の雪は明るい
     ambient.intensity = look.ambient.power;
   }
 
@@ -743,6 +868,11 @@ const buildings3d = (() => {
       const eye = new THREE.Vector3((at.x - base.x) / meter, map.transform.getCameraAltitude(), (at.y - base.y) / meter);
       const height = eye.y - map.transform.elevation;
       if (mesh) mesh.visible = zoom > 11.5;
+      if (jumpMesh) jumpMesh.group.visible = zoom > 13;
+      if (modelMesh) {
+        modelMesh.group.visible = zoom > 11.5;
+        modelMesh.update(eye);
+      }
       if (parkMesh) {
         parkMesh.group.visible = zoom > 13.5;
         parkMesh.update(eye);
@@ -750,6 +880,7 @@ const buildings3d = (() => {
       const { clientWidth, clientHeight } = map.getContainer();
       if (liftMesh) {
         liftMesh.group.visible = zoom > LIFT_MIN_ZOOM;
+        if (liftMesh.group.visible) liftMesh.update(eye);
         const perMeter = map.transform.cameraToCenterDistance * 512 * 2 ** zoom * meter;
         for (const { material } of liftMesh.lines) {
           material.uniforms.viewport.value.set(clientWidth, clientHeight);
@@ -807,7 +938,7 @@ const buildings3d = (() => {
 
   // ------------------------------------------------------------------ 施設のラベル
 
-  const POI_PRIORITY = ['park', 'lift', 'onsen', 'food', 'hotel', 'info', 'firstaid', 'toilet', 'lodge', 'shop', 'parking'];
+  const POI_PRIORITY = ['jump', 'park', 'lift', 'onsen', 'food', 'hotel', 'info', 'firstaid', 'toilet', 'lodge', 'shop', 'parking'];
   const POI_MAX = 40;
   let pois = []; // 大事な順
   const poiMarkers = new Map(); // 表示中のもの (施設 → Marker)
@@ -882,6 +1013,7 @@ const buildings3d = (() => {
       liftData = null;
       parkData = null;
       peakData = null;
+      modelData = null;
       ride = null;
       loadedAt = performance.now();
       if (scene) {
@@ -895,7 +1027,7 @@ const buildings3d = (() => {
     let data;
     let osm;
     try {
-      [data, osm] = await Promise.all([resort.buildings ? fetchBundled(resort.id) : null, fetchBundledData(resort.id), loadThree()]);
+      [data, osm] = await Promise.all([resort.buildings ? fetchBundled(resort.id) : null, fetchBundledData(resort.id), loadThree(), models3d.load(resort)]);
     } catch (e) {
       console.warn('立体表示を準備できませんでした', e);
       return;
@@ -907,7 +1039,7 @@ const buildings3d = (() => {
     const features = toFeatures(osm || { elements: [] });
     ground.setCourses(resort.id, features);
     for (const [set, { create }] of [[setSnowSurface, snow3d], [setSkiers, skiers3d]]) set(create(THREE, features, makeProjector(origin), origin, elevationsAt));
-    lifts3d.prepare(osm?.elements || [], elevations).then((prepared) => {
+    lifts3d.prepare(osm?.elements || [], elevations, resort.liftLooks).then((prepared) => {
       if (my !== token) return;
       liftData = prepared;
       rebuildLifts();
@@ -917,6 +1049,12 @@ const buildings3d = (() => {
       if (my !== token) return;
       parkData = prepared;
       rebuildPark();
+      map.triggerRepaint();
+    });
+    models3d.prepare(resort, elevations).then((prepared) => {
+      if (my !== token) return;
+      modelData = prepared;
+      rebuildModels();
       map.triggerRepaint();
     });
     // 遠くの山は、雪で変わる形が見えないので、いつも元の標高で作る
@@ -930,8 +1068,11 @@ const buildings3d = (() => {
     }
     let woods = null; // 木のデータ。夜の照明の影にも使う
     const showForest = async (buildings) => {
-      woods = trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort)], buildings);
+      woods = trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort), ...jumphill3d.clearings(resort)], [...buildings, ...models3d.clearings(resort)]);
       const prepared = await woods;
+      if (my !== token) return;
+      snowcover.setWoods(prepared, !!resort.forest);
+      showSnow();
       if (prepared && my === token) setForest(trees3d.create(THREE, prepared, origin, elevationsAt, resort.juhyo));
     };
     const forestFailed = (e) => console.warn('木を表示できませんでした', e);
@@ -956,9 +1097,10 @@ const buildings3d = (() => {
         name: el.tags['name:ja'] || el.tags.name,
         ends: [el.geometry[0], el.geometry.at(-1)].map((p) => [p.lon, p.lat]),
       }));
-    const parsed = parse(data.elements, resort, lifts);
+    const replaced = [...jumphill3d.replaces(resort), ...models3d.replaces(resort)]; // 別に作り込む建物
+    const parsed = parse(data.elements.filter((el) => !replaced.includes(el.id)), resort, lifts);
     if (!keep) state = { resort, parsed, ground: null };
-    setPois([...parsed.pois, ...park3d.poisOf(resort)]);
+    setPois([...parsed.pois, ...park3d.poisOf(resort), ...jumphill3d.poisOf(resort), ...models3d.poisOf(resort)]);
     showForest(parsed.buildings).catch(forestFailed);
     nightLater(parsed.buildings);
     const levels = await groundOf(parsed.buildings);
@@ -984,6 +1126,7 @@ const buildings3d = (() => {
       const rebuildAll = next.season !== look.season;
       look = next;
       applyLight();
+      modelMesh?.setLook(look);
       if (look.night) prepareNight();
       if (rebuildAll) {
         rebuild();

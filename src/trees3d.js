@@ -15,7 +15,7 @@ const trees3d = (() => {
   const CHUNK = 32; // 何マスごとにまとめて描くか
   const REACH = 1100; // 木を立てる範囲 (m)
   const FULL = 0.4; // 範囲のこの割合までは全部の木を、その先は遠いほどまばらに立てる
-  const CLEARANCE = { run: 13, lift: 8, building: 4 }; // 中心線や壁から木までの距離 (m)
+  const CLEARANCE = { run: 1, lift: 8, building: 4 }; // コースの端・リフトの線・建物の壁から、木までの距離 (m)
   const BUILD_TIME = 6; // 木の用意を続けてよい時間 (ms)
   const SHADOW_REACH = 260; // 影を描く範囲 (m)
   const TILE = 512; // 絵 1 枚の大きさ (画素)
@@ -35,15 +35,11 @@ const trees3d = (() => {
     });
   }
 
-  // マスの値を読み、コース・リフト・建物と重なるマスを空にする
-  async function prepare(id, skiElements, buildings) {
-    const data = await fetchBundled(id);
-    if (!data) return null;
-    const { x, y, width, height, levels } = data;
-    const bytes = Uint8Array.from(atob(data.png), (c) => c.charCodeAt(0));
+  // 1 画素が 0〜15 の値の絵を読む
+  async function unpack(png, width, height) {
+    const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
     const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none' });
-    const canvas = new OffscreenCanvas(width, height);
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
     ctx.drawImage(bitmap, 0, 0);
     bitmap.close();
     const cells = new Uint8Array(width * height);
@@ -57,6 +53,17 @@ const trees3d = (() => {
     eachBand((px, offset) => {
       for (let i = 0; i < px.length; i += 4) cells[offset + i / 4] = Math.round(px[i] / 17);
     });
+    return { ctx, cells, eachBand };
+  }
+
+  // マスの値を読み、コース・リフト・建物と重なるマスを空にする
+  async function prepare(id, skiElements, buildings) {
+    const data = await fetchBundled(id);
+    if (!data) return null;
+    const { x, y, width, height, levels } = data;
+    const { ctx, cells, eachBand } = await unpack(data.png, width, height);
+    const spots = data.spots ? (await unpack(data.spots, width, height)).cells : null;
+    const outer = data.outer ? { ...data.outer, cells: (await unpack(data.outer.png, data.outer.size, data.outer.size)).cells } : null;
 
     const toCell = ([lng, lat]) => {
       const m = maplibregl.MercatorCoordinate.fromLngLat([lng, lat]);
@@ -76,9 +83,15 @@ const trees3d = (() => {
       const [a, b] = [el.geometry[0], el.geometry.at(-1)];
       const closed = a.lat === b.lat && a.lon === b.lon;
       if (isRun && (el.tags.area === 'yes' || (closed && el.tags.area !== 'no'))) continue; // 面のゲレンデ。中に残る林は樹高のデータどおりに出す
+      const line = el.geometry.map((p) => [p.lon, p.lat]);
+      if (isRun) {
+        ctx.lineWidth = 0.5;
+        pistes.fill(ctx, pistes.sidesOf(line), toCell, { per: perMeter, by: CLEARANCE.run });
+        continue;
+      }
       ctx.beginPath();
-      trace(el.geometry.map((p) => [p.lon, p.lat]));
-      ctx.lineWidth = (isRun ? CLEARANCE.run : CLEARANCE.lift) * 2 * perMeter;
+      trace(line);
+      ctx.lineWidth = CLEARANCE.lift * 2 * perMeter;
       ctx.stroke();
     }
     ctx.lineWidth = CLEARANCE.building * 2 * perMeter;
@@ -91,7 +104,7 @@ const trees3d = (() => {
     eachBand((px, offset) => {
       for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 90) cells[offset + i / 4] = 0;
     });
-    return { x, y, width, height, levels, cells };
+    return { x, y, width, height, levels, cells, spots, outer };
   }
 
   // ------------------------------------------------------------------ 木の絵
@@ -108,48 +121,71 @@ const trees3d = (() => {
   const rgb = (c, k = 1) => `rgb(${c.map((v) => Math.min(255, Math.round(v * k))).join(',')})`;
 
   // 根元を (0, 0)、上を -y とする座標に描く。高さは約 480
+  // 針葉樹: 下の枝から順に重ねる。枝は先が垂れ、冬は枝の上に雪の固まりが乗る
   function drawConifer(ctx, random, winter) {
-    const width = 88 + random() * 34; // 裾の枝の長さ
+    const width = 80 + random() * 44; // 裾の枝の長さ
+    const line = (color, thickness, ...points) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = thickness;
+      ctx.beginPath();
+      ctx.moveTo(...points[0]);
+      if (points.length > 2) ctx.quadraticCurveTo(...points[1], ...points[2]);
+      else ctx.lineTo(...points[1]);
+      ctx.stroke();
+    };
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#4d4038';
-    ctx.lineWidth = 11;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(0, -440);
-    ctx.stroke();
-    const green = winter ? [44, 66, 56] : [46, 84, 48];
-    for (let y = -40; y > -476; y -= 9) {
-      const t = (-y - 40) / 436; // 0 = 裾, 1 = てっぺん
-      const reach = (width * (1 - t) ** 0.85 + 5) * (0.8 + random() * 0.3);
-      for (let n = 0; n < 9; n++) {
-        const side = (n / 8) * 2 - 1 + (random() - 0.5) * 0.2; // -1 = 左, 0 = 手前, 1 = 右
-        const x = side * reach;
-        const drop = 9 + 17 * (1 - t) * Math.abs(side) + (1 - Math.abs(side)) * 10;
-        const light = 0.62 + 0.3 * random() - 0.16 * side; // 日は左の上から
-        ctx.strokeStyle = rgb(green, light * 1.25);
-        ctx.lineWidth = 7 + 5 * (1 - t);
-        ctx.beginPath();
-        ctx.moveTo(x * 0.25, y);
-        ctx.quadraticCurveTo(x * 0.7, y + drop * 0.35, x, y + drop);
-        ctx.stroke();
-        if (winter && random() < 0.72) {
-          ctx.strokeStyle = rgb([236, 242, 250], 0.9 - 0.08 * side + 0.08 * random());
-          ctx.lineWidth = 3.5 + 4 * (1 - t) * random();
-          ctx.beginPath();
-          ctx.moveTo(x * 0.42, y + drop * 0.12 - 3);
-          ctx.quadraticCurveTo(x * 0.72, y + drop * 0.35 - 4, x * 0.95, y + drop - 4);
-          ctx.stroke();
+    line('#41362f', 12, [0, 0], [0, -440]);
+    const green = winter ? [40, 58, 50] : [46, 84, 48];
+    const sides = [-1, 1, -0.78, 0.8, -0.52, 0.5, -0.25, 0.27, 0]; // 外の枝から描き、手前の枝を上に重ねる
+    for (let y = -36; y > -474; y -= 9 + 6 * (1 + y / 480)) {
+      const t = (-y - 36) / 440; // 0 = 裾, 1 = てっぺん
+      const thin = 1 - t;
+      const spread = width * thin ** 0.9 + 5;
+      const uneven = [0.72 + random() * 0.42, 0.72 + random() * 0.42]; // 段ごとに左右の枝の長さが違う
+      for (const s of sides) {
+        const side = s + (random() - 0.5) * 0.14;
+        const x = side * spread * uneven[side < 0 ? 0 : 1];
+        const drop = 7 + 20 * thin * Math.abs(side) + (1 - Math.abs(side)) * 13 + random() * 5;
+        const light = 0.72 + 0.34 * random() - 0.18 * side; // 日は左の上から
+        const on = (k) => [x * (0.12 + 0.88 * k), y + drop * k ** 1.5];
+        line(rgb(green, light * 0.72), 5 + 7 * thin, on(0), on(0.5), on(0.95));
+        // 枝から垂れる葉
+        for (let n = 0; n < 7; n++) {
+          const [px, py] = on(0.25 + 0.75 * random());
+          const len = (5 + 10 * thin) * (0.6 + 0.6 * random());
+          line(rgb(green, light * (0.85 + 0.6 * random())), 2 + 1.6 * thin, [px, py], [px + Math.sign(side || 1) * len * 0.55 * random(), py + len]);
+        }
+        if (winter && random() < 0.66) {
+          const [from, to] = [0.2 + random() * 0.35, 0.72 + random() * 0.26];
+          const pad = (2.5 + 8 * thin) * (0.55 + 0.6 * random());
+          const top = (k, up) => { const [px, py] = on(k); return [px, py - up]; };
+          line('rgb(168,184,206)', pad, top(from, 1), top((from + to) / 2, 1), top(to, 1));
+          line(rgb([240, 245, 252], 0.99 - 0.06 * side), pad * 0.72, top(from, 3.5), top((from + to) / 2, 4), top(to, 3));
         }
       }
     }
   }
 
-  // 広葉樹の枝。上まで通った幹から、斜め上に枝を出す (ブナやカンバの形)。tips に枝の途中と先の位置を集める
-  function drawBranches(ctx, random, bark, snow, tips) {
-    const stroke = (points, thickness, light) => {
-      ctx.strokeStyle = rgb(bark, light);
+  // 広葉樹の種類。bark: 幹と枝の色 / twig: 枝先の色 / leaf: 夏の葉の色 / spread: 枝の長さ / bands: 幹の横じま (シラカバ) /
+  // cone: 円すい形で枝が横に出る (カラマツ) / frost: 冬に枝へ雪が乗る割合
+  const BROADLEAVES = [
+    { bark: [124, 114, 108], twig: [116, 104, 106], leaf: [60, 84, 44], spread: 1.1, frost: 0.55 }, // ブナ
+    { bark: [214, 209, 202], twig: [112, 96, 98], leaf: [80, 100, 50], spread: 0.78, frost: 0.3, bands: true }, // シラカバ
+    { bark: [84, 74, 72], twig: [108, 92, 88], leaf: [74, 93, 51], spread: 0.74, frost: 0.4, cone: true }, // カラマツ
+    { bark: [106, 94, 88], twig: [116, 102, 104], leaf: [66, 88, 44], spread: 1.25, frost: 0.85 }, // ミズナラ
+  ];
+
+  const MIX = [0, 0, 0, 1, 1, 3, 3, 2]; // 広葉樹の種類の割合 (BROADLEAVES の番号)
+
+  function drawBroadleaf(ctx, random, winter, kind) {
+    const { bark, twig, leaf, spread, bands, cone, frost } = BROADLEAVES[kind];
+    const tips = []; // 枝の途中と先の位置
+    const caps = []; // 枝の上側に積もる雪 [x0, y0, x1, y1, 太さ]
+    ctx.lineCap = ctx.lineJoin = 'round';
+    const stroke = (points, thickness, color, light) => {
       for (let i = 1; i < points.length; i++) {
-        ctx.lineWidth = Math.max(1.6, thickness * (1 - (0.75 * (i - 1)) / (points.length - 1)));
+        ctx.strokeStyle = rgb(color, light);
+        ctx.lineWidth = Math.max(1.1, thickness * (1 - (0.7 * (i - 1)) / (points.length - 1)));
         ctx.beginPath();
         ctx.moveTo(...points[i - 1]);
         ctx.lineTo(...points[i]);
@@ -158,67 +194,82 @@ const trees3d = (() => {
     };
     // 向き angle (0 = 真上) に伸び、だんだん上を向く枝
     const limb = (x, y, angle, length, thickness, depth) => {
-      const steps = depth ? 5 : 7;
+      const steps = 6 - depth;
       const points = [[x, y]];
       let dir = angle;
       for (let i = 0; i < steps; i++) {
-        dir = dir * 0.93 + (random() - 0.5) * 0.3;
+        dir = dir * (cone ? 0.99 : 0.92) + (random() - 0.5) * 0.34;
         x += (Math.sin(dir) * length) / steps;
         y -= (Math.cos(dir) * length) / steps;
         points.push([x, y]);
       }
-      stroke(points, thickness, 0.78 + 0.05 * depth + random() * 0.2);
-      if (snow && depth < 3) {
-        // 枝の上側に積もった雪
-        ctx.strokeStyle = 'rgb(240,245,251)';
-        ctx.lineWidth = Math.max(1.4, thickness * 0.45);
-        for (let i = 1; i < points.length; i++) {
-          if (random() < 0.45) continue;
-          ctx.beginPath();
-          ctx.moveTo(points[i - 1][0], points[i - 1][1] - thickness * 0.4);
-          ctx.lineTo(points[i][0], points[i][1] - thickness * 0.4);
-          ctx.stroke();
-        }
+      stroke(points, thickness, depth < 3 ? bark.map((v, i) => v + ((twig[i] - v) * depth) / 3) : twig, (bands ? 0.82 : 0.8) + random() * 0.3);
+      if (winter && thickness > 1) {
+        for (let i = 1; i < points.length; i++) if (random() < frost) caps.push([...points[i - 1], ...points[i], Math.max(1.2, thickness * 0.55)]);
       }
       tips.push(...points.slice(2));
-      if (depth >= 3) return;
-      const twigs = [0, 6, 5, 3][depth + 1] ?? 3;
+      if (depth >= (winter ? 4 : 3)) return;
+      const twigs = (cone ? [0, 5, 4, 2] : [0, 6, 5, 4])[depth];
       for (let i = 0; i < twigs; i++) {
         const [tx, ty] = points[1 + Math.floor(random() * (points.length - 1))];
         const side = i % 2 ? 1 : -1;
-        limb(tx, ty, angle * 0.7 + side * (0.45 + random() * 0.45), length * (0.3 + random() * 0.22), thickness * 0.5, depth + 1);
+        limb(tx, ty, angle * 0.75 + side * (0.4 + random() * 0.5), Math.max(cone ? 4 : 9, length * (0.3 + random() * 0.24)), thickness * 0.48, depth + 1);
       }
     };
-    ctx.lineCap = ctx.lineJoin = 'round';
-    const lean = (random() - 0.5) * 24;
-    const curve = (random() - 0.5) * 26;
+    const lean = (random() - 0.5) * 26;
+    const curve = (random() - 0.5) * 24;
     const trunk = (t) => [lean * t + curve * Math.sin(t * Math.PI), -470 * t];
-    stroke(Array.from({ length: 13 }, (_, i) => trunk(i / 12)), 15, 0.95);
-    const count = 19;
+    const count = cone ? 30 : 18;
+    const fork = cone ? 0.16 : bands ? 0.34 : 0.27; // いちばん下の枝の高さ
     for (let i = 0; i < count; i++) {
-      const t = 0.27 + (0.71 * i) / count + random() * 0.02;
-      const crown = Math.sin(Math.min(1, (t - 0.13) / 0.87) * Math.PI) ** 0.7; // 樹冠の中ほどの枝が長い
+      const t = fork + ((0.98 - fork) * i) / count + random() * 0.02;
+      const crown = cone ? 1.1 * (1 - t) - 0.1 : Math.sin(Math.min(1, (t - 0.1) / 0.9) * Math.PI) ** 0.7; // 樹冠の中ほどの枝が長い
       const side = i % 2 ? 1 : -1;
-      limb(...trunk(t), side * (0.55 + random() * 0.4) * (1.15 - 0.5 * t), 34 + 118 * crown * (0.75 + random() * 0.4), 6.5 * (1.15 - 0.7 * t), 1);
+      limb(...trunk(t), side * (cone ? 1.25 + random() * 0.25 : (0.55 + random() * 0.45) * (1.15 - 0.5 * t)), (26 + 124 * crown * (0.7 + random() * 0.45)) * spread, (cone ? 4 : 7) * (1.15 - 0.75 * t), 1);
+    }
+    // 幹は枝の手前。左から日が当たり、右側が暗い
+    const stem = Array.from({ length: 15 }, (_, i) => trunk(i / 14));
+    stroke(stem, 15, bark, 0.74);
+    stroke(stem.map(([x, y]) => [x - 2.2, y]), 8.5, bark, 1.08);
+    if (bands) {
+      for (let i = 0; i < 34; i++) {
+        const t = random() * 0.8;
+        const [x, y] = trunk(t);
+        const half = 7 * (1 - 0.7 * t);
+        const from = (random() * 2 - 1) * half;
+        ctx.strokeStyle = 'rgb(64,56,54)';
+        ctx.lineWidth = 1.2 + random() * 2;
+        ctx.beginPath();
+        ctx.moveTo(x + from, y);
+        ctx.lineTo(x + Math.min(half, from + 2 + random() * 7), y + 1);
+        ctx.stroke();
+      }
+    }
+    if (winter) {
+      for (const [x0, y0, x1, y1, thickness] of caps) {
+        ctx.strokeStyle = random() < 0.25 ? 'rgb(206,217,232)' : 'rgb(242,246,252)';
+        ctx.lineWidth = thickness;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0 - thickness * 0.6);
+        ctx.lineTo(x1, y1 - thickness * 0.6);
+        ctx.stroke();
+      }
+      return;
     }
     tips.push(trunk(1), trunk(0.96));
-  }
-
-  function drawBroadleaf(ctx, random, winter, birch) {
-    const tips = [];
-    const bark = birch ? [188, 178, 168] : winter ? [118, 104, 94] : [96, 82, 70];
-    drawBranches(ctx, random, bark, winter, tips);
-    if (winter) return;
-    // 葉のかたまり: 下の暗い所から上の明るい所へ重ねる
-    const green = birch ? [100, 134, 62] : [74, 112, 52];
-    const leaves = tips.filter(() => random() < 0.34).sort((a, b) => b[1] - a[1]);
-    for (const [light, size] of [[0.6, 21], [0.84, 14], [1.08, 8]]) {
+    // 葉のかたまり: 下の暗い所から上の明るい所へ重ねる。いちばん上は小さい葉で、縁をざらつかせる
+    const leaves = tips.filter(() => random() < 0.3).sort((a, b) => b[1] - a[1]);
+    for (const [light, size, copies] of [[0.5, 15, 1], [0.58, 5, 5], [0.72, 10, 2], [0.84, 5, 5], [1.04, 3.4, 5]]) {
       for (const [x, y] of leaves) {
-        const shift = (light - 0.6) * 20;
-        ctx.fillStyle = rgb(green, light + 0.16 * random() - x / 900 - (y + 300) / 1600);
-        ctx.beginPath();
-        ctx.ellipse(x - shift + (random() - 0.5) * 20, y - shift + (random() - 0.5) * 20, size * (0.7 + random() * 0.6), size * (0.5 + random() * 0.4), random() * 3, 0, 7);
-        ctx.fill();
+        const shift = (light - 0.5) * 18;
+        const loose = cone ? Math.max(0.12, 1 + y / 500) : 1; // カラマツは、上ほど細くとがる
+        for (let n = 0; n < copies; n++) {
+          const [dx, dy] = [(random() - 0.5) * (size > 12 ? 16 : 44) * loose, (random() - 0.5) * (size > 12 ? 14 : 38)];
+          ctx.fillStyle = rgb(leaf, light + 0.22 * random() - x / 850 - (y + 300) / 1500);
+          ctx.beginPath();
+          ctx.ellipse(x - shift + dx, y - shift + dy, size * (0.7 + random() * 0.6), size * (0.45 + random() * 0.4), random() * 3, 0, 7);
+          ctx.fill();
+        }
       }
     }
   }
@@ -238,7 +289,7 @@ const trees3d = (() => {
         pen.translate(TILE, TILE * 2 - 20);
         const random = randomFrom(row * 100 + i * 7 + 3);
         if (row === 0) drawConifer(pen, random, winter);
-        else drawBroadleaf(pen, random, winter, i % 2 === 1);
+        else drawBroadleaf(pen, random, winter, i);
         const px = pen.getImageData(0, 0, sketch.width, sketch.height).data;
         let [top, half] = [sketch.height, 0];
         for (let p = 3; p < px.length; p += 4) {
@@ -397,10 +448,14 @@ const trees3d = (() => {
         varying float vHaze;
         void main() {
           vec4 c = texture2D(atlas, vUv);
-          // 小さく映るほど細い枝が消えてしまうので、縮小の度合いに合わせて濃くする
+          // 小さく映ると、細い枝は 1 画素より細くなる。枝の混み具合に応じて画素を間引き、向こうが透けて見えるようにする
           vec2 px = fwidth(vUv) * vec2(${TILE * KINDS}.0, ${TILE * 2}.0);
           float level = max(0.0, log2(max(px.x, px.y)));
-          if (c.a * (1.0 + level * 0.3) < 0.5) discard;
+          // 間引く模様は木に貼り付けておく (画面に貼ると、動いたときにちらつく)
+          vec2 grain = floor(vUv * vec2(${TILE * KINDS}.0, ${TILE * 2}.0) / exp2(floor(level + 0.5)));
+          float noise = fract(52.9829189 * fract(dot(grain + vec2(vLight * 97.0, 0.0), vec2(0.06711056, 0.00583715))));
+          float cut = mix(0.5, 0.1 + 0.8 * noise, min(1.0, level * 0.7));
+          if (c.a * (1.0 + level * 0.18) < cut) discard;
           gl_FragColor = vec4(mix(c.rgb / c.a * vLight * vSun, haze, vHaze), 1.0);
         }`,
     });
@@ -416,13 +471,16 @@ const trees3d = (() => {
   // マス (cx, cy) の木。無ければ null
   function treeIn(data, cx, cy) {
     const v = data.cells[cy * data.width + cx];
-    if (!v) return null;
+    if (!(v & 7)) return null; // 8 は、木を 1 本ずつは調べていない所
     const rnd = (n) => hash(cx + data.x, cy + data.y, n);
+    // 場所の分かっている木は、マスを縦横 4 つに割ったその場所に。ほかは、マスの中のどこか
+    const spot = data.spots?.[cy * data.width + cx];
+    const within = (k, n) => (spot ? (k + 0.2 + 0.6 * rnd(n)) / 4 : 0.1 + 0.8 * rnd(n));
     return {
-      x: (cx + data.x + 0.1 + 0.8 * rnd(1)) * CELL,
-      y: (cy + data.y + 0.1 + 0.8 * rnd(2)) * CELL,
+      x: (cx + data.x + within(spot & 3, 1)) * CELL,
+      y: (cy + data.y + within(spot >> 2, 2)) * CELL,
       height: data.levels[v & 7] * (0.8 + 0.4 * rnd(3)),
-      kind: (v & 8 ? 0 : KINDS) + Math.floor(rnd(4) * KINDS),
+      kind: v & 8 ? Math.floor(rnd(4) * KINDS) : KINDS + MIX[Math.floor(rnd(4) * MIX.length)],
       range: FULL + (1 - FULL) * rnd(5),
       light: 0.86 + 0.2 * rnd(6),
       random: rnd(7),

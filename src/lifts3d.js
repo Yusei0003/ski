@@ -5,6 +5,7 @@
 //                点が少なく間隔が空きすぎている所だけ、標準的な間隔で補う
 //   支柱の高さ … データに無いので、種類ごとの標準の高さから始めて、ワイヤーが地面に近づきすぎる所を高くする
 //   ワイヤー   … 上り・下りの2本。支柱の間は少したるませる。遠くでも見えるよう、画面上の最低の太さを保つ
+//   見た目     … resorts.js の liftLooks (支柱の形と色・乗り場の色・フニテルなど)。滑車や足場は、近くの支柱だけに描く
 // 描画と標高の取得は buildings.js が受け持つ (同じ three.js の画面に重ねる)。
 // ---------------------------------------------------------------------------
 
@@ -14,6 +15,8 @@ const lifts3d = (() => {
   const KINDS = {
     chair_lift: { height: 10, max: 25, clear: 5, station: 4.8, gauge: 5, gap: 250, step: 80, sag: 0.012, radius: 0.4 },
     gondola: { height: 14, max: 45, clear: 7, station: 5.5, gauge: 6, gap: 420, step: 130, sag: 0.015, radius: 0.6 },
+    // 左右に 2 本ずつのワイヤーで吊るゴンドラ (OSM では gondola。liftLooks の kind で指定する)
+    funitel: { height: 16, max: 40, clear: 8, station: 6, gauge: 9, gap: 420, step: 130, sag: 0.012, radius: 0.7, ropes: 1.6 },
     cable_car: { height: 30, max: 70, clear: 12, station: 8, gauge: 9, gap: Infinity, step: 0, sag: 0.03, radius: 0.5 },
     t_bar: { height: 7, max: 12, clear: 3, station: 4, gauge: 2.5, gap: 200, step: 60, sag: 0.01, radius: 0.25 },
   };
@@ -22,10 +25,38 @@ const lifts3d = (() => {
   const SPAN_SEGMENTS = 8; // 支柱の間のワイヤーの分割数
   const BURY = 4; // 地形の表示の粗さで支柱が浮かないよう、地面の下まで伸ばす (m)
 
-  const kindOf = (tags) => KINDS[ALIASES[tags.aerialway] || tags.aerialway] || null; // 動く歩道などは null
+  // 支柱と乗り場の色 (liftLooks に無いとき)。亜鉛めっきの鉄の色
+  const PLAIN = { tower: '#7f878d', station: '#c9ced3' };
 
-  // 線の折れ点 → 支柱と乗り場の位置 (経度・緯度)
-  function towerPoints(coords, k) {
+  const kindOf = (tags, look) => KINDS[look.kind || ALIASES[tags.aerialway] || tags.aerialway] || null; // 動く歩道などは null
+
+  // そのリフトの見た目。liftLooks のうち ids に入っているもの (ids の無いものはエリア全体) を、書いた順に重ねる
+  const lookOf = (looks = [], id) => Object.assign({}, ...looks.filter((l) => !l.ids || l.ids.includes(id)));
+
+  // 定員。データに無ければ、名前から
+  function seatsOf(tags) {
+    const seats = parseInt(tags['aerialway:occupancy'], 10);
+    if (seats) return seats;
+    const name = tags.name || '';
+    const words = [[/シックス/, 6], [/クワッド|クワトロ|フォー|クアッド/, 4], [/トリプル/, 3], [/ペア|ロマンス/, 2], [/シングル/, 1]];
+    return words.find(([re]) => re.test(name))?.[1];
+  }
+
+  // 座席が自動で減速して乗り降りする、速いリフトか。乗り場の大きさと、いすの速さ・間隔が変わる
+  function isExpress(tags, kind, length) {
+    if (kind !== 'chair_lift') return kind !== 't_bar';
+    const minutes = parseFloat(tags['aerialway:duration']);
+    if (minutes > 0) return length / (minutes * 60) > 3;
+    const name = `${tags.name || ''} ${tags['name:en'] || ''}`;
+    return seatsOf(tags) >= 4 || tags['aerialway:bubble'] === 'yes' || /高速|express|エクスプレス/i.test(name);
+  }
+
+  // 線の折れ点 → 支柱と乗り場の位置 (経度・緯度)。posts があれば、線の始まりからその長さ (m) の所に立てる
+  function towerPoints(coords, k, posts) {
+    if (posts) {
+      const path = makePathSampler(coords);
+      return [coords[0], ...posts.map((d) => path.at(d)), coords.at(-1)];
+    }
     const out = [coords[0]];
     for (let i = 1; i < coords.length; i++) {
       const prev = out.at(-1);
@@ -46,14 +77,15 @@ const lifts3d = (() => {
     return out;
   }
 
-  // OSM の要素 → 地面の高さ (誇張なし) まで調べたリフトの一覧
-  async function prepare(elements, elevations) {
+  // OSM の要素 → 地面の高さ (誇張なし) まで調べたリフトの一覧。looks は resorts.js の liftLooks
+  async function prepare(elements, elevations, looks) {
     const lifts = [];
     const points = [];
     for (const el of elements) {
-      const k = el.type === 'way' && el.tags?.aerialway && el.geometry?.length > 1 ? kindOf(el.tags) : null;
+      const look = lookOf(looks, el.id);
+      const k = el.type === 'way' && el.tags?.aerialway && el.geometry?.length > 1 ? kindOf(el.tags, look) : null;
       if (!k) continue;
-      const towers = towerPoints(el.geometry.map((p) => [p.lon, p.lat]), k);
+      const towers = towerPoints(el.geometry.map((p) => [p.lon, p.lat]), k, look.posts);
       if (towers.length < 2) continue;
       // 支柱から次の支柱まで、地面の高さを調べる点 (両端を含む)
       const spans = [];
@@ -63,7 +95,7 @@ const lifts3d = (() => {
         spans.push({ from: points.length, n });
         for (let j = 0; j <= n; j++) points.push([a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n]);
       }
-      lifts.push({ tags: el.tags, name: el.tags.name || '', first: el.geometry[0], last: el.geometry.at(-1), k, towers, spans });
+      lifts.push({ tags: el.tags, name: el.tags.name || '', first: el.geometry[0], last: el.geometry.at(-1), k, look, towers, spans });
     }
     const hs = await elevations(points);
     return lifts
@@ -206,6 +238,52 @@ const lifts3d = (() => {
     for (let i = 0; i < sides; i++) pushQuad(buf, ring(p, r0, i), ring(p, r0, i + 1), ring(q, r1, i + 1), ring(q, r1, i), color, center);
   }
 
+  // 点 p から q への棒。向きは問わない (sides 角形)
+  function pushTube(buf, p, q, r, color, sides = 5) {
+    const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    const len = Math.hypot(...d);
+    if (len < 1e-4) return;
+    const [x, y, z] = d.map((v) => v / len);
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const unit = (v) => v.map((n) => n / Math.hypot(...v));
+    const u = unit(cross([x, y, z], Math.abs(y) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+    const v = cross([x, y, z], u);
+    const at = (c, i) => {
+      const t = ((i + 0.5) / sides) * Math.PI * 2;
+      return [0, 1, 2].map((n) => c[n] + (u[n] * Math.cos(t) + v[n] * Math.sin(t)) * r);
+    };
+    const center = [0, 1, 2].map((n) => (p[n] + q[n]) / 2);
+    for (let i = 0; i < sides; i++) pushQuad(buf, at(p, i), at(p, i + 1), at(q, i + 1), at(q, i), color, center);
+  }
+
+  // 平たい形を積み上げたもの。layers は下から上へ { y, points: [[x, z], ...], color (この段から次の段までの側面) }。一番上に蓋をする
+  function pushLayers(buf, layers, lid) {
+    const center = [0, 0, 0];
+    for (const { y, points } of [layers[0], layers.at(-1)]) {
+      for (const [x, z] of points) {
+        center[0] += x / points.length / 2;
+        center[1] += y / points.length / 2;
+        center[2] += z / points.length / 2;
+      }
+    }
+    const n = layers[0].points.length;
+    for (let i = 1; i < layers.length; i++) {
+      const [a, b] = [layers[i - 1], layers[i]];
+      for (let j = 0; j < n; j++) {
+        const k = (j + 1) % n;
+        pushQuad(buf, [a.points[j][0], a.y, a.points[j][1]], [a.points[k][0], a.y, a.points[k][1]], [b.points[k][0], b.y, b.points[k][1]], [b.points[j][0], b.y, b.points[j][1]], a.color, center);
+      }
+    }
+    const { y, points } = layers.at(-1);
+    for (let j = 1; j < n - 1; j++) {
+      for (const [x, z] of [points[0], points[j + 1], points[j]]) {
+        buf.pos.push(x, y, z);
+        buf.nor.push(0, 1, 0);
+        buf.col.push(lid.r, lid.g, lid.b);
+      }
+    }
+  }
+
   // 箱。c = 中心, f = 進む向き [東, 北] (単位ベクトル), 長さ・幅・高さ。topColor で上面だけ別の色にできる
   function pushBox(buf, c, f, length, width, height, color, topColor = color) {
     const at = (l, w, h) => [
@@ -246,20 +324,113 @@ const lifts3d = (() => {
     return { loop, upLength: loop[up.length - 1].s };
   }
 
+  // ------------------------------------------------------------------ 支柱の上の細かい形
+
+  const DETAIL_REACH = 450; // これより近い支柱だけに、滑車や足場を描く (m)
+
+  // 進む向きを +x、右を +z、ワイヤーの高さを y = 0 とした形。
+  // head … 腕の上の枠 (整備のときにワイヤーを持ち上げるもの)。train … 片側の滑車の列と、外側の足場
+  function towerParts(THREE, k, steel, dark) {
+    const head = { pos: [], nor: [], col: [] };
+    const train = { pos: [], nor: [], col: [] };
+    const half = k.gauge / 2;
+    const edge = half + (k.ropes || 0);
+    const rise = k.max > 30 ? 2.5 : 1.9;
+    for (const s of [-1, 1]) {
+      pushTube(head, [0, 0.8, s * edge * 0.3], [0, rise, s * edge * 1.1], 0.07, steel, 4);
+      pushTube(head, [0, 0.8, s * edge * 0.95], [0, rise, s * edge * 0.55], 0.06, steel, 4);
+    }
+    pushTube(head, [0, rise, -edge * 1.15], [0, rise, edge * 1.15], 0.08, steel, 4);
+    const wheels = k.max > 30 ? 8 : 6;
+    for (const rope of k.ropes ? [-k.ropes, k.ropes] : [0]) {
+      for (let i = 0; i < wheels; i++) {
+        const x = (i - (wheels - 1) / 2) * 0.52;
+        pushTube(train, [x, -0.24, rope - 0.07], [x, -0.24, rope + 0.07], 0.22, dark, 8);
+        // 滑車の面
+        for (const z of [-0.07, 0.07]) {
+          const ring = (n) => [x + Math.cos((n / 6) * Math.PI * 2) * 0.2, -0.24 + Math.sin((n / 6) * Math.PI * 2) * 0.2, rope + z];
+          for (const n of [0, 2, 4]) pushQuad(train, [x, -0.24, rope + z], ring(n), ring(n + 1), ring(n + 2), steel, [x, -0.24, rope]);
+        }
+      }
+      pushBox(train, [0, -0.2, rope], [1, 0], wheels * 0.52, 0.06, 0.16, steel);
+    }
+    const walk = (k.ropes || 0) + 0.8;
+    const length = wheels * 0.55 + 0.6;
+    pushBox(train, [0, -0.55, walk], [1, 0], length, 0.5, 0.05, steel);
+    pushTube(train, [-length / 2, 0.45, walk + 0.25], [length / 2, 0.45, walk + 0.25], 0.03, steel, 3);
+    for (const x of [-length / 2, 0, length / 2]) pushTube(train, [x, -0.55, walk + 0.25], [x, 0.45, walk + 0.25], 0.03, steel, 3);
+    return { head, train };
+  }
+
+  function toGeometry(THREE, buf) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.nor, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
+    return geo;
+  }
+
+  // 近くの支柱の細かい形。towers は { type (形の種類), x, y, z, f: 向き, half, pitch: ワイヤーの傾き }
+  function createDetails(THREE, towers, types, material) {
+    const group = new THREE.Group();
+    const meshes = types.map(({ k, steel, dark }, i) => {
+      const count = towers.filter((t) => t.type === i).length;
+      const { head, train } = towerParts(THREE, k, steel, dark);
+      const made = [[head, count], [train, count * 2]].map(([buf, n]) => {
+        const mesh = new THREE.InstancedMesh(toGeometry(THREE, buf), material, n);
+        mesh.frustumCulled = false;
+        group.add(mesh);
+        return mesh;
+      });
+      return { head: made[0], train: made[1] };
+    });
+    let at = null; // 最後に選び直したときのカメラの位置
+    function update(eye) {
+      if (at && (at.x - eye.x) ** 2 + (at.y - eye.y) ** 2 + (at.z - eye.z) ** 2 < 900) return;
+      at = { x: eye.x, y: eye.y, z: eye.z };
+      for (const { head, train } of meshes) head.count = train.count = 0;
+      for (const t of towers) {
+        if ((t.x - eye.x) ** 2 + (t.y - eye.y) ** 2 + (t.z - eye.z) ** 2 > DETAIL_REACH ** 2) continue;
+        const { head, train } = meshes[t.type];
+        const [fx, fz] = [t.f[0], -t.f[1]];
+        head.instanceMatrix.array.set([fx, 0, fz, 0, 0, 1, 0, 0, -fz, 0, fx, 0, t.x, t.y, t.z, 1], head.count++ * 16);
+        const [c, s] = [Math.cos(t.pitch), Math.sin(t.pitch)];
+        // 左の列は、右の列を半回転させて外側をそろえる
+        for (const side of [1, -1]) {
+          const m = [fx * c * side, s * side, fz * c * side, 0, -fx * s, c, -fz * s, 0, -fz * side, 0, fx * side, 0, t.x - fz * t.half * side, t.y, t.z + fx * t.half * side, 1];
+          train.instanceMatrix.array.set(m, train.count++ * 16);
+        }
+      }
+      for (const { head, train } of meshes) {
+        for (const mesh of [head, train]) {
+          mesh.visible = mesh.count > 0;
+          mesh.instanceMatrix.needsUpdate = true;
+        }
+      }
+    }
+    return { group, update };
+  }
+
   // 全リフトの形を作る。project は [経度, 緯度] → [東 m, 北 m]
   function build(THREE, lifts, project, exag, winter) {
     const solid = { pos: [], nor: [], col: [] };
     const wires = makeLines();
     const poles = makeLines(); // 遠くで支柱が消えないための線
-    const steel = new THREE.Color('#737d86');
-    const dark = new THREE.Color('#3d444b');
-    const housing = new THREE.Color('#c9ced3');
-    const snow = new THREE.Color('#f4f7fb');
-    const top = winter ? snow : undefined;
+    const color = (hex) => new THREE.Color(hex);
+    const dark = color('#2f353a');
+    const window = color('#27313b');
+    const snow = color('#f4f7fb');
     const profiles = [];
+    const details = []; // 細かい形を描く支柱
+    const detailTypes = new Map(); // 種類と色 → { k, steel, dark }
 
     for (const lift of lifts) {
-      const { k } = lift;
+      const { k, look } = lift;
+      const kind = Object.keys(KINDS).find((name) => KINDS[name] === k);
+      const steel = color(look.tower || PLAIN.tower);
+      const housing = color(look.station || PLAIN.station);
+      const top = winter ? snow : housing.clone().multiplyScalar(0.8);
+      const ropes = k.ropes ? [-k.ropes, k.ropes] : [0]; // 片側のワイヤーの、中心からのずれ
       const pts = lift.towers.map(project);
       const n = pts.length;
       const dirs = [];
@@ -271,6 +442,7 @@ const lifts3d = (() => {
         lengths.push(len);
         dirs.push([dx / len, dy / len]);
       }
+      const express = isExpress(lift.tags, kind, lengths.reduce((a, b) => a + b, 0));
       const { ground, height } = cableHeights(lift, lengths, exag);
       // 支柱での向き: 前後の区間の間
       const facing = pts.map((_, i) => {
@@ -280,8 +452,13 @@ const lifts3d = (() => {
         return len > 0.1 ? [(a[0] + b[0]) / len, (a[1] + b[1]) / len] : b;
       });
       const half = k.gauge / 2;
-      // i 番目の支柱の、中心から右へ side × half ずれた高さ y の点 (x = 東, y = 上, z = 南)
-      const beside = (i, side, y) => [pts[i][0] + facing[i][1] * half * side, y, -(pts[i][1] - facing[i][0] * half * side)];
+      // i 番目の支柱の、中心から右へ side × half (+ rope) ずれた高さ y の点 (x = 東, y = 上, z = 南)
+      const beside = (i, side, y, rope = 0) => {
+        const d = half * side + rope;
+        return [pts[i][0] + facing[i][1] * d, y, -(pts[i][1] - facing[i][0] * d)];
+      };
+      const typeKey = `${kind}${steel.getHexString()}`;
+      if (!detailTypes.has(typeKey)) detailTypes.set(typeKey, { k, steel, dark, index: detailTypes.size });
 
       for (let i = 0; i < n; i++) {
         const [e, nn] = pts[i];
@@ -289,45 +466,118 @@ const lifts3d = (() => {
         const foot = ground[i] - BURY;
         const f = facing[i];
         if (i === 0 || i === n - 1) {
-          // 乗り場・降り場: 折り返しの滑車と、その上の機械の覆い
-          const inward = i === 0 ? 1 : -1;
-          const length = k === KINDS.gondola ? 14 : 8;
-          const mid = [e + f[0] * inward * (length / 2 - half), nn + f[1] * inward * (length / 2 - half)];
-          pushBox(solid, [mid[0], cable + 1.1, -mid[1]], f, length, k.gauge + 1.4, 1.4, housing, top);
-          for (const l of [-0.3, 0.3]) {
-            const c = [mid[0] + f[0] * l * length, mid[1] + f[1] * l * length];
-            pushPole(solid, [c[0], foot, -c[1]], [c[0], cable + 0.5, -c[1]], 0.45, 0.45, steel);
-          }
-          // 滑車を回るワイヤー (外側へ半周)
-          let prev = beside(i, 1, cable);
-          for (let j = 1; j <= 8; j++) {
-            const t = (j / 8) * Math.PI;
-            const s = Math.cos(t);
-            const o = -inward * Math.sin(t) * half;
-            const p = beside(i, s, cable);
-            const next = [p[0] + f[0] * o, cable, p[2] - f[1] * o];
-            pushLine(wires, prev, next, 0.05);
-            prev = next;
-          }
+          station(i, i === 0 ? 1 : -1);
           continue;
         }
         const armY = cable + 0.55;
-        if (k === KINDS.cable_car) {
-          // 鉄塔: 4本の脚
-          for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
-            const leg = (r) => [e + f[0] * a * r + f[1] * b * r, nn + f[1] * a * r - f[0] * b * r];
-            const [p, q] = [leg(4.5), leg(1.2)];
-            pushPole(solid, [p[0], foot, -p[1]], [q[0], armY, -q[1]], 0.35, 0.25, steel, 4);
+        // 中心から前へ a、右へ b (m) の点
+        const spot = (a, b, y) => [e + f[0] * a + f[1] * b, y, -(nn + f[1] * a - f[0] * b)];
+        if (k === KINDS.cable_car || look.towerShape === 'lattice') {
+          // 鉄塔: 4本の脚と、筋交い
+          const [wide, narrow] = k === KINDS.cable_car ? [4.5, 1.2] : [1.5, 0.45];
+          const thick = k === KINDS.cable_car ? 0.22 : 0.1;
+          const tall = armY - ground[i];
+          const leg = (j, t) => {
+            const r = wide + (narrow - wide) * t;
+            const [a, b] = [[1, 1], [1, -1], [-1, -1], [-1, 1]][j % 4];
+            return spot(a * r, b * r, ground[i] + tall * t);
+          };
+          const steps = Math.max(2, Math.round(tall / (wide * 1.6)));
+          for (let j = 0; j < 4; j++) {
+            pushPole(solid, leg(j, -BURY / tall), leg(j, 1), thick * 1.3, thick, steel, 4);
+            for (let m = 0; m < steps; m++) {
+              const [a, b] = m % 2 ? [j, j + 1] : [j + 1, j];
+              pushTube(solid, leg(a, m / steps), leg(b, (m + 1) / steps), thick * 0.5, steel, 3);
+              if (m) pushTube(solid, leg(j, m / steps), leg(j + 1, m / steps), thick * 0.5, steel, 3);
+            }
           }
+        } else if (look.towerShape === 'twin') {
+          // 2 本並んだ柱と、その間の筋交い
+          const gap = half * 0.5;
+          for (const s of [-1, 1]) pushPole(solid, spot(0, s * gap * 1.5, foot), spot(0, s * gap, armY), k.radius * 0.8, k.radius * 0.5, steel, 6);
+          for (const t of [0.35, 0.7]) pushTube(solid, spot(0, -gap * 1.3, ground[i] + height[i] * t), spot(0, gap * 1.3, ground[i] + height[i] * t), 0.14, steel, 4);
         } else {
           pushPole(solid, [e, foot, -nn], [e, armY, -nn], k.radius, k.radius * 0.7, steel);
         }
+        if (winter && look.pad) pushPole(solid, [e, foot, -nn], [e, ground[i] + 2.4, -nn], k.radius + 0.35, k.radius + 0.35, color(look.pad), 6); // 滑る人がぶつかったときのためのマット
         pushLine(poles, [e, ground[i], -nn], [e, armY, -nn], k.radius);
-        pushBox(solid, [e, armY + 0.2, -nn], f, 0.5, k.gauge + 0.8, 0.45, steel, top); // 腕
+        const reach = k.gauge + 0.8 + (k.ropes || 0) * 2;
+        pushBox(solid, [e, armY + 0.2, -nn], f, 0.5, reach, 0.45, steel, winter ? snow : steel); // 腕
         pushLine(poles, beside(i, -1.1, armY + 0.2), beside(i, 1.1, armY + 0.2), 0.2);
+        // ワイヤーを支える滑車の列。前後のワイヤーの傾きにそろえる
+        const pitch = Math.atan2((cable - ground[i - 1] - height[i - 1]) / lengths[i - 1] + (ground[i + 1] + height[i + 1] - cable) / lengths[i], 2);
+        const arm = k.max > 30 ? 2.2 : 1.5;
         for (const side of [-1, 1]) {
-          const c = beside(i, side, cable + 0.12);
-          pushBox(solid, c, f, k === KINDS.gondola ? 4.5 : 2.8, 0.35, 0.4, dark); // ワイヤーを支える滑車の列
+          for (const rope of ropes) {
+            const c = beside(i, side, cable - 0.1, rope);
+            const to = (s) => [c[0] + f[0] * arm * s * Math.cos(pitch), c[1] + arm * s * Math.sin(pitch), c[2] - f[1] * arm * s * Math.cos(pitch)];
+            pushTube(solid, to(-1), to(1), 0.16, dark, 4);
+          }
+        }
+        details.push({ type: detailTypes.get(typeKey).index, x: e, y: cable, z: -nn, f, half, pitch });
+      }
+
+      // 乗り場・降り場。inward は線の内側の向き (1 なら進む向き)
+      function station(i, inward) {
+        const [e, nn] = pts[i];
+        const cable = ground[i] + height[i];
+        const foot = ground[i] - BURY;
+        const f = [facing[i][0] * inward, facing[i][1] * inward];
+        // 折り返しの中心から内側へ a、右へ b (m) の点
+        const spot = (a, b) => [e + f[0] * a + f[1] * b, -(nn + f[1] * a - f[0] * b)];
+        const up = ([x, z], y) => [x, y, z];
+        const wide = half + (k.ropes || 0);
+        if (look.housed) {
+          // 乗り場は、建物として別に作ってある (src/models)。中の滑車だけ描く
+          const wheel = Array.from({ length: 12 }, (_, j) => spot(Math.cos((j / 12) * Math.PI * 2) * half, Math.sin((j / 12) * Math.PI * 2) * half));
+          pushLayers(solid, [{ y: cable - 0.15, points: wheel, color: dark }, { y: cable + 0.15, points: wheel, color: dark }], steel);
+        } else if (express) {
+          // 減速する機械の覆い: 外側の端が丸い、長い屋根
+          const length = k === KINDS.chair_lift ? 13 : 16;
+          const outline = (grow) => {
+            const r = wide + 1.1 + grow;
+            const arc = Array.from({ length: 7 }, (_, j) => {
+              const t = Math.PI / 2 + (j / 6) * Math.PI;
+              return spot(Math.cos(t) * r * 0.9, Math.sin(t) * r);
+            });
+            return [...arc, spot(length + grow, -r), spot(length + grow, r)];
+          };
+          pushLayers(solid, [
+            { y: cable - 0.05, points: outline(-0.5), color: dark },
+            { y: cable + 0.35, points: outline(0), color: housing },
+            { y: cable + 0.85, points: outline(0), color: window },
+            { y: cable + 1.45, points: outline(-0.06), color: housing },
+            { y: cable + 1.85, points: outline(-0.35), color: housing },
+            { y: cable + 2.1, points: outline(-0.9), color: housing },
+          ], top);
+          for (const a of [0.5, length * 0.72]) {
+            pushPole(solid, up(spot(a, 0), foot), up(spot(a, 0), cable + 0.1), 0.6, 0.5, steel);
+            const [p, q] = [spot(a, -wide * 0.9), spot(a, wide * 0.9)];
+            pushTube(solid, up(p, cable - 0.15), up(q, cable - 0.15), 0.25, steel, 4);
+          }
+        } else {
+          // 固定式: 大きな滑車と、それを吊る枠・機械の箱
+          const wheel = (r) => Array.from({ length: 14 }, (_, j) => spot(Math.cos((j / 14) * Math.PI * 2) * r, Math.sin((j / 14) * Math.PI * 2) * r));
+          pushLayers(solid, [{ y: cable - 0.12, points: wheel(half - 0.1), color: dark }, { y: cable + 0.12, points: wheel(half - 0.1), color: dark }], steel);
+          pushBox(solid, up(spot(1.2, 0), cable + 0.75), f, 5.6, 0.7, 0.5, steel);
+          if (k !== KINDS.t_bar) pushBox(solid, up(spot(0.4, 0), cable + 1.5), f, 3, 2.2, 1, housing, top);
+          for (const a of [-0.4, 3.6]) pushPole(solid, up(spot(a, 0), foot), up(spot(a, 0), cable + 0.5), 0.4, 0.35, steel);
+        }
+        // 係の人の小屋。乗り場の横に置く
+        if (!look.housed && k !== KINDS.t_bar && k !== KINDS.cable_car) {
+          const hut = spot(express ? 9 : 4.5, wide + 3.6);
+          const floor = ground[i];
+          pushBox(solid, up(hut, floor - 1), f, 2.6, 2.2, 4, housing);
+          pushBox(solid, up(hut, floor + 1.55), f, 2.64, 2.24, 0.8, window);
+          pushBox(solid, up(hut, floor + 2.55), f, 3.1, 2.7, 0.3, steel, top);
+        }
+        // 滑車を回るワイヤー (外側へ半周)
+        for (const rope of ropes) {
+          const at = (t) => {
+            const r = half + rope;
+            return up(spot(-Math.sin(t) * r, Math.cos(t) * r), cable);
+          };
+          for (let j = 1; j <= 8; j++) pushLine(wires, at(((j - 1) / 8) * Math.PI), at((j / 8) * Math.PI), 0.05);
         }
       }
 
@@ -344,10 +594,15 @@ const lifts3d = (() => {
           line.push([pts[i][0] * (1 - t) + pts[i + 1][0] * t, pts[i][1] * (1 - t) + pts[i + 1][1] * t, yAt(t)]);
         }
         for (const side of [-1, 1]) {
-          const a = beside(i, side, 0);
-          const b = beside(i + 1, side, 0);
-          const at = (t) => [a[0] * (1 - t) + b[0] * t, yAt(t), a[2] * (1 - t) + b[2] * t];
-          for (let j = 0; j < SPAN_SEGMENTS; j++) pushLine(wires, at(j / SPAN_SEGMENTS), at((j + 1) / SPAN_SEGMENTS), 0.05);
+          const along = (rope) => {
+            const a = beside(i, side, 0, rope);
+            const b = beside(i + 1, side, 0, rope);
+            return (t) => [a[0] * (1 - t) + b[0] * t, yAt(t), a[2] * (1 - t) + b[2] * t];
+          };
+          for (const wire of ropes.map(along)) {
+            for (let j = 0; j < SPAN_SEGMENTS; j++) pushLine(wires, wire(j / SPAN_SEGMENTS), wire((j + 1) / SPAN_SEGMENTS), 0.05);
+          }
+          const at = along(0);
           for (let j = i === 0 ? 0 : 1; j <= SPAN_SEGMENTS; j++) rails[side].push(at(j / SPAN_SEGMENTS));
         }
       }
@@ -360,19 +615,19 @@ const lifts3d = (() => {
         max: k.max,
         name: lift.name,
         tags: lift.tags,
-        kind: Object.keys(KINDS).find((name) => KINDS[name] === k),
+        kind,
+        look,
+        express,
         ...loopOf(rails, ground[n - 1] >= ground[0]),
       });
     }
 
     const group = new THREE.Group();
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(solid.pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(solid.nor, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(solid.col, 3));
     const lines = [linesToMesh(THREE, poles, '#5d666e'), linesToMesh(THREE, wires, '#14171b')];
-    group.add(new THREE.Mesh(geo, night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))), ...lines);
-    return { group, lines, profiles };
+    const material = night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    const near = createDetails(THREE, details, [...detailTypes.values()], material);
+    group.add(new THREE.Mesh(toGeometry(THREE, solid), material), ...lines, near.group);
+    return { group, lines, profiles, update: near.update };
   }
 
   // 同じリフトを見分ける印 (両端の座標。向きは問わない)
@@ -400,5 +655,5 @@ const lifts3d = (() => {
     return { alt, half: prof.half };
   }
 
-  return { prepare, build, cableAt, keyOf, pushBox, pushPole, pushQuad };
+  return { prepare, build, cableAt, keyOf, seatsOf, pushBox, pushPole, pushQuad, pushTube };
 })();
