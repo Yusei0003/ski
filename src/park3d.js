@@ -4,7 +4,7 @@
 // 場所と種類は src/parks.js の items に書く (公式の配置図などをもとにする)。
 //   { type, size, name, at: [経度, 緯度] (アイテムの中心), heading: 滑る向き (北から時計回りの度) }
 //   type … 下の SHAPES のどれか
-//   size … キッカーは飛び出し口から着地の斜面までの長さ、ほかは全長 (m)
+//   size … キッカーは飛び出し口から着地の斜面までの長さ、ボウルとアーチは幅、ほかは全長 (m)
 //   side … バンクの壁が、滑る人の右 (1) か左 (-1) か / count … ウェーブの山の数
 // 高さや幅は公開されていないので、size から決めた標準的な形にする。
 // キッカーの真ん中を通るコースでは、滑るときに踏み切って飛び、ウェーブなどはその上を通る (hopAlong)。
@@ -103,6 +103,13 @@ const park3d = (() => {
     lipped(shape, { ramp: size, half: 1 + 0.3 * size, height: (s) => top * Math.max(0, 1 + s / size) ** 2 });
   }
 
+  // 弧の土手の断面: 頂上からの距離 across (内側が負) → 高さ。両端は bermEnd でなだらかに低くする
+  const berm = (across, { top, inside, outside }) => top * (across < 0 ? Math.max(0, 1 + across / inside) ** 1.5 : Math.max(0, 1 - Math.max(0, across - 0.4) / outside));
+  const bermEnd = (k) => {
+    const end = Math.max(0, Math.min(1, k));
+    return end * end * (3 - 2 * end);
+  };
+
   // 上を滑って通る雪の山: アイテム → { ss, ts (格子), height(s, t), dye (色を付ける所) }
   const RIDEABLE = {
     // 山が続くウェーブ (ロール)
@@ -157,19 +164,43 @@ const park3d = (() => {
       const top = 0.6 + 0.06 * size;
       const inside = 1.8 * top;
       const reach = size / 2 / r;
-      const outside = 1.7;
       const arc = steps(-size / 2, size / 2, 0.5);
       return {
         ss: [-r * Math.sin(reach) - 1, r * Math.sin(reach) + 1],
         // 縁がギザギザにならないよう、格子を弧に沿わせる (左右どちらの向きでも、面の表裏がそろうように並べる)
         us: side > 0 ? arc : arc.reverse(),
-        ts: steps(-inside, outside, 0.35, [0, 0.4]),
+        ts: steps(-inside, 1.7, 0.35, [0, 0.4]),
         bend: (u, v) => [(r + v) * Math.sin(u / r), side * ((r + v) * Math.cos(u / r) - r)],
         height(s, t) {
           const y = t * side + r; // 弧の中心から
-          const across = Math.hypot(s, y) - r;
-          const end = Math.max(0, Math.min(1, ((1 - Math.abs(Math.atan2(s, y)) / reach) * size) / 5)); // 両端はなだらかに低くする
-          return top * end * end * (3 - 2 * end) * (across < 0 ? Math.max(0, 1 + across / inside) ** 1.5 : Math.max(0, 1 - Math.max(0, across - 0.4) / 1.3));
+          return berm(Math.hypot(s, y) - r, { top, inside, outside: 1.3 }) * bermEnd(((1 - Math.abs(Math.atan2(s, y)) / reach) * size) / 5);
+        },
+      };
+    },
+    // すり鉢形 (ボウル)。左右と下側を土手が囲み、上から入る。size は差し渡し、at が真ん中
+    bowl({ size }) {
+      const r = size / 2;
+      const top = 0.5 + 0.07 * size;
+      const inside = Math.min(r - 0.5, 2.4 * top);
+      const outside = 2.2 * top;
+      const reach = 1.9; // 下側の真ん中から、土手が続く角度 (ラジアン)
+      return {
+        ss: [-r, r + outside],
+        us: steps(-reach * r, reach * r, 0.6).reverse(),
+        ts: steps(-inside, outside + 0.4, 0.5, [0, 0.4]),
+        bend: (u, v) => [(r + v) * Math.cos(u / r), (r + v) * Math.sin(u / r)],
+        height: (s, t) => berm(Math.hypot(s, t) - r, { top, inside, outside }) * bermEnd(((reach - Math.abs(Math.atan2(t, s))) * r) / 5),
+      };
+    },
+    // コブが並ぶ斜面。size は長さ
+    bumps({ size }) {
+      const [pitch, lane, half, top, low] = [7, 2.4, 6, 0.95, 0.12]; // コブの間隔・コブ 1 つの幅・斜面の幅の半分・高さ・谷の底の高さ
+      return {
+        ss: steps(-size / 2, size / 2, 0.7),
+        ts: steps(-half, half, 0.6),
+        height(s, t) {
+          const wave = (1 + Math.cos((2 * Math.PI * s) / pitch) * Math.cos((Math.PI * t) / lane)) / 2;
+          return (low + top * wave) * Math.max(0, Math.min(1, half - Math.abs(t), (size / 2 - Math.abs(s)) / 2));
         },
       };
     },
@@ -267,6 +298,24 @@ const park3d = (() => {
     runIn(shape, -size / 2, line[0][1] + radius);
   }
 
+  // 下をくぐるアーチ。size は幅
+  function arch(shape, size) {
+    const foot = 1.2; // ここまでまっすぐ立ち上がる (m)
+    const line = [[0, -size / 2, -BURY], ...Array.from({ length: 13 }, (_, i) => [0, (-size / 2) * Math.cos((i / 12) * Math.PI), foot + (size / 2) * Math.sin((i / 12) * Math.PI)]), [0, size / 2, -BURY]];
+    for (let i = 1; i < line.length; i++) hoop(shape, line[i - 1], line[i], 0.16);
+  }
+  // 滑る向きと直角の面の中で、a から b へ渡す角材
+  function hoop(shape, a, b, r) {
+    const [dt, dh] = [b[1] - a[1], b[2] - a[2]];
+    const k = r / Math.hypot(dt, dh);
+    const at = (p, s, side) => [s * r, p[1] - side * dh * k, p[2] + side * dt * k];
+    const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    ring.forEach(([s, side], i) => {
+      const [s1, side1] = ring[(i + 1) % 4];
+      shape.quad(at(a, s, side), at(b, s, side), at(b, s1, side1), at(a, s1, side1), PANEL);
+    });
+  }
+
   const boxes = (options) => (shape, { size }) => box(shape, size, options);
   const rails = (options) => (shape, { size }) => rail(shape, size, options);
   const SHAPES = {
@@ -276,6 +325,8 @@ const park3d = (() => {
     wave: ride,
     table: ride,
     bank: ride,
+    bowl: ride,
+    bumps: ride,
     halfpipe: ride,
     volcano: ride,
     box: boxes(), // まっすぐなボックス
@@ -294,6 +345,7 @@ const park3d = (() => {
     pipe: rails({ radius: 0.17, color: DECK }), // 塩ビ管
     cannon: rails({ profile: CANNON, radius: 0.17, color: DECK }),
     drum: rails({ radius: 0.3, color: PANEL }), // ドラム缶
+    arch: (shape, { size }) => arch(shape, size), // 下をくぐる
   };
 
   // ---- 地図への置き方
