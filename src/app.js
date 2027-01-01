@@ -2537,6 +2537,17 @@ $('orbit').addEventListener('click', async () => {
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const isAndroid = /Android/.test(navigator.userAgent);
   if (opened || !(isIOS || isAndroid)) return;
+  // iPhone の手順は、Apple の iPhone ユーザガイド (iOS 26) による。共有ボタンの場所は、Safari のタブの設定と iOS の版で変わる
+  const inApp = /Line\/|Instagram|FBAN|FBAV|Twitter/i.test(navigator.userAgent); // ほかのアプリの中のブラウザ。ここからは追加できない
+  const steps = isIOS
+    ? [
+        ...(inApp ? ['このページを Safari で開き直す(アプリの中のブラウザからは追加できません)'] : []),
+        'Safari の画面の下にある「…」(または □ から ↑ が出た共有ボタン)を押す',
+        '「共有」を押す(共有ボタンから開いたときは、次へ)',
+        '下へスクロールして「ホーム画面に追加」を押す(見えなければ「その他」の中)',
+        '「Webアプリとして開く」をオンにして「追加」を押す',
+      ]
+    : [...(inApp ? ['このページを Chrome で開き直す(アプリの中のブラウザからは追加できません)'] : []), 'ブラウザのメニュー(︙)を押す', '「ホーム画面に追加」を押す', '「インストール」を押す'];
   let prompt = null; // Android の Chrome などが用意する、追加の確認画面
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
@@ -2550,9 +2561,9 @@ $('orbit').addEventListener('click', async () => {
       prompt = null;
       return;
     }
-    $('install-steps').hidden = !$('install-steps').hidden;
-    $('install-steps').textContent = isIOS
-      ? 'Safari の共有ボタン(四角から上向きの矢印)→「ホーム画面に追加」→「追加」。LINE や Instagram の中で開いているときは、先に Safari で開いてください。'
-      : 'ブラウザのメニュー(︙)→「ホーム画面に追加」。LINE や Instagram の中で開いているときは、先に Chrome で開いてください。';
+    const list = $('install-steps');
+    list.hidden = !list.hidden;
+    $('install-button').setAttribute('aria-expanded', String(!list.hidden));
+    list.replaceChildren(...steps.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
   });
 })();

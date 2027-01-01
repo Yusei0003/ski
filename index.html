@@ -134,6 +134,12 @@
         </details>
       </section>
 
+      <!-- スマホのブラウザで開いているときだけ出す (app.js) -->
+      <section id="install" hidden>
+        <button id="install-button" class="wide-btn" aria-expanded="false">📱 アプリとして入れる(無料)</button>
+        <ol id="install-steps" hidden></ol>
+      </section>
+
       <section id="areas-section" hidden>
         <h2>スキー場で絞り込み <small>地図上の名前をクリックしても選べます</small></h2>
         <div id="areas" class="chips"></div>
@@ -191,12 +197,6 @@
 
       <section>
         <button id="open-compare" class="wide-btn">📷 写真と比べる(比較画像を作る)</button>
-      </section>
-
-      <!-- スマホのブラウザで開いているときだけ出す (app.js) -->
-      <section id="install" hidden>
-        <button id="install-button" class="wide-btn">📱 ホーム画面に置く(アプリのように開く)</button>
-        <p id="install-steps" class="hint" hidden></p>
       </section>
 
       <section id="tour-controls">
