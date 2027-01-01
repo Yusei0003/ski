@@ -16,6 +16,7 @@ const night3d = (() => {
   const POLE = 13; // 柱の高さ (m)
   const MARGIN = 220; // 明かりの地図を、照明からどこまで広げるか (m)
   const MAP_SIZE = 1024; // 明かりの地図の大きさ (画素)
+  const HALF = 0.5; // 明かりの地図を描くときの濃さ。重なっても振り切れないように薄く描き、soften で戻す
   const TOWN_LIMIT = 900; // 玄関先の明かりの数の上限
   const WHITE = [1, 0.965, 0.9];
   const WARM = [1, 0.72, 0.4];
@@ -267,7 +268,7 @@ const night3d = (() => {
     ctx.lineCap = ctx.lineJoin = 'round';
     const rgba = (c, a) => `rgba(${c.map((v) => Math.round(v * 255)).join()},${a})`;
     for (const width of [170, 130, 100, 74, 52]) {
-      ctx.strokeStyle = rgba(WHITE, 0.07);
+      ctx.strokeStyle = rgba(WHITE, 0.07 * HALF);
       ctx.lineWidth = width * scale;
       for (const line of plan.lines) {
         ctx.beginPath();
@@ -278,17 +279,17 @@ const night3d = (() => {
     const spot = ({ pool, color, town, pole }) => {
       const [x, z, r] = [(pool[0] - x0) * scale, (pool[1] - z0) * scale, pool[2] * (pole == null ? 0.5 : 0.75) * scale];
       const g = ctx.createRadialGradient(x, z, 0, x, z, r);
-      g.addColorStop(0, rgba(color, town ? 0.2 : 0.62));
-      g.addColorStop(0.45, rgba(color, town ? 0.08 : 0.3));
+      g.addColorStop(0, rgba(color, (town ? 0.2 : 0.62) * HALF));
+      g.addColorStop(0.45, rgba(color, (town ? 0.08 : 0.3) * HALF));
       g.addColorStop(1, rgba(color, 0));
       ctx.fillStyle = g;
       ctx.fillRect(x - r, z - r, r * 2, r * 2);
     };
     plan.lamps.filter((l) => !l.town).forEach(spot);
-    const ground = near.length ? groundImage(ctx) : null;
+    const ground = near.length ? groundImage(soften(ctx)) : null;
     plan.lamps.filter((l) => l.town).forEach(spot);
     return {
-      data: ctx.getImageData(0, 0, canvas.width, canvas.height).data,
+      data: soften(ctx).data,
       size: [canvas.width, canvas.height],
       box: [x0, z0, scale / canvas.width, scale / canvas.height],
       ground,
@@ -296,10 +297,17 @@ const night3d = (() => {
     };
   }
 
+  // 明かりが重なった所が白く飛ばないよう、明るいほどゆるやかに頭打ちにする
+  function soften(ctx) {
+    const img = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const table = Array.from({ length: 256 }, (_, v) => 255 * 0.96 * (1 - Math.exp((-1.9 * v) / 255 / HALF)));
+    for (let i = 0; i < img.data.length; i++) if (i % 4 < 3) img.data[i] = table[img.data[i]];
+    return img;
+  }
+
   // 地面に重ねる絵: 明るさを不透明度に、色みを色にする
-  function groundImage(ctx) {
-    const { width, height } = ctx.canvas;
-    const img = ctx.getImageData(0, 0, width, height);
+  function groundImage(img) {
+    const { width, height } = img;
     for (let i = 0; i < img.data.length; i += 4) {
       const most = Math.max(img.data[i], img.data[i + 1], img.data[i + 2]);
       for (let c = 0; c < 3; c++) img.data[i + c] = most ? (img.data[i + c] / most) * 255 : 255;

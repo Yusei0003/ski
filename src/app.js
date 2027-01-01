@@ -321,15 +321,20 @@ function junctionOf(a, b) {
 // OSM で 1 本になっているコースを、公式のコースの境目で分ける (resorts.js の splits)。at に一番近い点から先を、別の名前にする
 function withSplits({ splits = {} }, elements) {
   return elements.flatMap((el) => {
-    const split = splits[el.id];
-    if (!split) return [el];
-    const gaps = el.geometry.map((p) => distance([p.lon, p.lat], split.at));
-    const i = gaps.indexOf(Math.min(...gaps));
-    if (i === 0 || i === gaps.length - 1) return [el];
-    return [
-      { ...el, geometry: el.geometry.slice(0, i + 1) },
-      { ...el, id: -el.id, tags: { ...el.tags, name: split.name, 'name:ja': split.name, 'name:en': split.name }, geometry: el.geometry.slice(i) },
-    ];
+    const parts = [el];
+    (splits[el.id] || []).forEach(({ at, name }, n) => {
+      const rest = parts.at(-1);
+      const gaps = rest.geometry.map((p) => distance([p.lon, p.lat], at));
+      const i = gaps.indexOf(Math.min(...gaps));
+      if (i === 0 || i === gaps.length - 1) return;
+      parts.splice(
+        -1,
+        1,
+        { ...rest, geometry: rest.geometry.slice(0, i + 1) },
+        { ...rest, id: n ? -(el.id * 10 + n) : -el.id, tags: { ...el.tags, name, 'name:ja': name, 'name:en': '' }, geometry: rest.geometry.slice(i) },
+      );
+    });
+    return parts;
   });
 }
 
@@ -1328,7 +1333,8 @@ async function selectResort(resort) {
   const areaList = buildAreas(osm, resort, features);
   for (const f of features) {
     const coords = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates;
-    f.properties.area = assignArea(coords, areaList)?.name || 'その他';
+    const fixed = resort.areas?.find((a) => a.ways?.includes(f.id));
+    f.properties.area = (fixed || assignArea(coords, areaList))?.name || 'その他';
   }
   const runs = withFinishes(resort.id, buildRunList(features), features);
   const courses = runs.filter((r) => r.difficulty !== 'park'); // パークの線は、本数に数えない
