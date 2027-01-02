@@ -2042,9 +2042,14 @@ function renderInfo(item) {
   const via = !isLift && !item.isRoute && routeVia(item);
   const goryu = current?.resort.id === 'hakuba' &&
     (item.area === 'エイブル白馬五竜' || item.area === 'Hakuba47');
-  const official = isLift
-    ? '<a href="https://www.hakubagoryu.jp/ski/gelande/lift-and-gondola-status/" target="_blank" rel="noopener">公式のリフト・ゴンドラ運行状況</a>'
-    : '<a href="https://www.hakubagoryu.jp/ski/gelande/slope-conditions/" target="_blank" rel="noopener">公式のゲレンデ状況</a>';
+  const aceQuad = current?.resort.id === 'niseko' && isLift && item.name === 'エース第3クワッド';
+  let official = '';
+  if (goryu) {
+    official = isLift
+      ? '<a href="https://www.hakubagoryu.jp/ski/gelande/lift-and-gondola-status/" target="_blank" rel="noopener">公式のリフト・ゴンドラ運行状況</a>'
+      : '<a href="https://www.hakubagoryu.jp/ski/gelande/slope-conditions/" target="_blank" rel="noopener">公式のゲレンデ状況</a>';
+  }
+  if (aceQuad) official = '<a href="https://www.grand-hirafu.jp/snow/status/" target="_blank" rel="noopener">公式のリフト運行状況</a>';
   if (isLift && item.occupancy) stats.push(['定員', `${item.occupancy}人乗り`]);
   if (!isLift && GROOMING[item.grooming]) stats.push(['整備', GROOMING[item.grooming]]);
   if (!isLift && item.lit === 'yes') stats.push(['ナイター', item.litHours]);
@@ -2064,7 +2069,7 @@ function renderInfo(item) {
     ${item.isRoute ? `<ol class="courses">${courseNames(item.parts).map((c) => `<li><i style="background:${c.color}"></i>${escapeHtml(c.name)}</li>`).join('')}</ol>` : ''}
     <dl class="stats">${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl>
     ${a ? profileSvg(a, isLift ? '#d4a800' : diff.color === '#111111' ? '#333' : diff.color) : ''}
-    ${goryu ? `<p class="simulation-note">3D体験用の地図です。現地の開放・運行状況は公式情報でご確認ください。 ${official}</p>` : ''}
+    ${official ? `<p class="simulation-note">3D体験用の地図です。現地の開放・運行状況は公式情報でご確認ください。 ${official}</p>` : ''}
     <button class="go">${isLift ? '🚡 3Dで乗ってみる' : item.picked ? '⛷ 3Dで同じ道を滑る' : item.isRoute ? '⛷ 3Dで頂上から滑る' : '⛷ 3Dでこのコースを滑る'}</button>
     ${via ? `<button class="go-via">🏔 3Dで頂上から麓まで滑る(このコース経由・${formatLength(via.length)})<br>${escapeHtml(via.warning)}</button>` : ''}
     <p class="note">標高・斜度は国土地理院の標高データ(約10mメッシュ)からの推定値。コース情報は OpenStreetMap。</p>

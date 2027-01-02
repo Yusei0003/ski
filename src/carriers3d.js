@@ -93,8 +93,89 @@ const carriers3d = (() => {
     else if (type.kind === 't_bar') {
       rod([[-0.5, -2.6, 0], [0, -0.1, 0]], 0.03, color('#6d767e'));
       box(-0.5, -2.6, 0, 0.07, 1.3, 0.07, color('#2f353b'));
-    } else if (type.kind === 'chair') chair();
+    } else if (type.chairStyle === 'ace3') aceQuad();
+    else if (type.kind === 'chair') chair();
     else cabin();
+
+    // 旧キング第3クワッドから移設された搬器。寸法は公式写真からの推定。
+    function aceQuad() {
+      const steel = color(type.frame);
+      const seat = color(type.seat);
+      const rubber = color('#252b2d');
+      const hardware = color('#51575b');
+      const tinted = color(type.hood);
+      const hanger = [[0, -0.11, 0], [0, -0.29, 0.22], [0, -0.55, 0.37], [0, -0.96, 0.41], [0, -1.34, 0.31], [-0.08, -1.79, 0.07], [-0.19, -2.01, 0]];
+      box(0, -0.07, 0, 0.55, 0.19, 0.21, hardware);
+      rod(fine ? hanger : [hanger[0], hanger[2], hanger[4], hanger[6]], 0.06, steel);
+      box(-0.20, -2.02, 0, 0.16, 0.31, 0.15, hardware);
+      box(-0.02, -3.34, 0, 0.56, 2.15, 0.10, hardware, steel);
+      box(-0.36, -2.95, 0, 0.07, 2.08, 0.38, seat);
+      for (const side of [-1, 1]) {
+        const z = side * 1.06;
+        const frame = [[-0.19, -2.06, side * 0.40], [-0.29, -2.14, z], [-0.36, -2.58, z], [-0.37, -3.26, z], [0.18, -3.34, z]];
+        rod(fine ? frame : [frame[0], frame[1], frame[3], frame[4]], 0.034, steel);
+        if (fine) box(-0.14, -2.67, z, 0.19, 0.12, 0.18, hardware); // フードの左右の軸受け
+      }
+      rod([[-0.19, -2.06, -0.4], [-0.19, -2.06, 0.4]], 0.045, steel);
+
+      // フードの断面。両肩を絞り、フードの前面から両脇へ連続して回り込ませる。
+      const profile = [[-0.45, -2.42], [-0.42, -2.23], [-0.23, -2.04], [0.04, -1.98], [0.29, -2.04], [0.51, -2.22], [0.65, -2.47], [0.70, -2.69], [0.68, -2.84]];
+      const arc = fine ? profile : [profile[0], profile[2], profile[3], profile[5], profile[7], profile[8]];
+      const cross = fine ? [-1, -0.95, -0.79, 0, 0.79, 0.95, 1] : [-1, -0.81, 0.81, 1];
+      const surface = (x, y, u) => {
+        const shoulder = Math.max(0, (Math.abs(u) - 0.79) / 0.21) ** 1.5;
+        return [x - (x + 0.24) * 0.65 * shoulder, y - 0.30 * shoulder, u * 1.12];
+      };
+      const center = [-0.12, -2.8, 0];
+      const skin = fine ? glass : solid;
+      const first = skin.pos.length;
+      for (let i = 1; i < arc.length; i++) {
+        const a = arc[i - 1], b = arc[i];
+        for (let j = 1; j < cross.length; j++) {
+          const u = cross[j - 1], v = cross[j];
+          lifts3d.pushQuad(skin, surface(...a, u), surface(...b, u), surface(...b, v), surface(...a, v), tinted, center);
+        }
+      }
+      for (const side of [-1, 1]) {
+        const rim = arc.map(([x, y]) => surface(x, y, side));
+        const hinge = [-0.16, -2.94, side * 1.075];
+        for (let i = 1; i < rim.length; i++) {
+          lifts3d.pushQuad(skin, rim[i - 1], rim[i], hinge, hinge, tinted, center);
+        }
+        if (fine) rod(rim, 0.014, tinted, 4);
+      }
+      if (fine) {
+        // 面を増やさずに法線を共有し、透明フードの曲面に光を連続させる。
+        const normals = new Map();
+        const keyAt = (i) => skin.pos.slice(i, i + 3).join(',');
+        for (let i = first; i < skin.pos.length; i += 3) {
+          const key = keyAt(i);
+          if (!normals.has(key)) normals.set(key, new THREE.Vector3());
+          normals.get(key).add(new THREE.Vector3(...skin.nor.slice(i, i + 3)));
+        }
+        for (const n of normals.values()) n.normalize();
+        for (let i = first; i < skin.pos.length; i += 3) {
+          normals.get(keyAt(i)).toArray(skin.nor, i);
+        }
+      }
+      const lip = cross.map((u) => surface(...arc.at(-1), u));
+      rod(lip, 0.047, rubber, 4); // フード下端の黒い縁
+      if (!fine) return;
+
+      for (let i = 0; i < type.seats; i++) {
+        const z = (i - (type.seats - 1) / 2) * 0.51;
+        box(-0.27, -2.96, z, 0.15, 0.47, 0.36, seat);
+        box(-0.02, -3.27, z, 0.52, 0.47, 0.085, seat);
+      }
+      rod(lip.map(([x, y, z]) => [x - 0.055, y + 0.035, z]), 0.017, tinted, 4);
+      rod([[-0.16, -2.63, -1.06], [0.53, -2.88, -1.02], [0.53, -2.88, 1.02], [-0.16, -2.63, 1.06]], 0.034, hardware, 5);
+      for (const z of [-0.51, 0.51]) {
+        rod([[0.48, -2.88, z], [0.37, -3.67, z], [0.52, -3.76, z]], 0.026, steel, 5);
+        box(0.53, -3.76, z, 0.19, 0.86, 0.035, hardware);
+      }
+      box(-0.408, -3.12, 0, 0.04, 1.94, 0.14, steel); // 背面の銀色の横桟
+      box(-0.425, -2.86, 0, 0.02, 0.21, 0.14, color('#e7e9e7'));
+    }
 
     function chair() {
       const w = 0.5 * type.seats + 0.14;
@@ -280,7 +361,10 @@ const carriers3d = (() => {
   function typesOf({ tags, kind, look }, winter) {
     const seats = lifts3d.seatsOf(tags);
     if (kind === 't_bar') return [{ kind }];
-    const chair = (n, hood) => ({ kind: 'chair', seats: Math.min(8, Math.max(1, n)), frame: look.frame || '#666d73', seat: look.seat || '#2b3035', hood });
+    const chair = (n, hood) => ({
+      kind: 'chair', seats: Math.min(8, Math.max(1, n)), frame: look.frame || '#666d73', seat: look.seat || '#2b3035',
+      hood, chairStyle: look.chairStyle,
+    });
     if (kind !== 'chair_lift') {
       const form = look.form || { cable_car: 'ropeway', funitel: 'funitel' }[kind] || (seats >= 10 ? 'round' : 'box');
       const size = form === 'ropeway' ? Math.min(110, seats || 60) : Math.min(12, Math.max(4, seats || 8));

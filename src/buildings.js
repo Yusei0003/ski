@@ -1161,11 +1161,17 @@ const buildings3d = (() => {
     const lifts = (osm?.elements || [])
       .filter((el) => el.tags?.aerialway && (el.tags['name:ja'] || el.tags.name) && el.geometry?.length > 1)
       .map((el) => ({
+        id: el.id,
         name: el.tags['name:ja'] || el.tags.name,
         ends: [el.geometry[0], el.geometry.at(-1)].map((p) => [p.lon, p.lat]),
       }));
-    const replaced = [...jumphill3d.replaces(resort), ...models3d.replaces(resort)]; // 別に作り込む建物
-    const parsed = parse(data.elements.filter((el) => !replaced.includes(el.id)), resort, lifts);
+    const replaced = new Set([...jumphill3d.replaces(resort), ...models3d.replaces(resort)]); // 別に描く建物
+    for (const { ids, stationBuildings } of resort.liftLooks || []) {
+      if (stationBuildings && lifts.some((lift) => ids.includes(lift.id))) {
+        for (const building of stationBuildings) replaced.add(building);
+      }
+    }
+    const parsed = parse(data.elements.filter((el) => !replaced.has(el.id)), resort, lifts);
     if (!keep) state = { resort, parsed, ground: null };
     setPois([...parsed.pois, ...park3d.poisOf(resort), ...jumphill3d.poisOf(resort), ...models3d.poisOf(resort)]);
     showForest(parsed.buildings).catch(forestFailed);
