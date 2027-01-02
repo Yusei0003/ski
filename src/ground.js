@@ -486,10 +486,12 @@ onmessage=async({data})=>{try{const r=await work(data);postMessage({id:data.id,r
     inline();
   }
 
-  // タイルを頼む。一度に AT_ONCE 個までで、先に頼んだものから
+  // タイルを頼む。細かいタイルは一度に AT_ONCE 個までで、先に頼んだものから
   const waiting = [];
   let busy = 0;
   function ask(job, signal) {
+    // 遠くの粗い地形は、計算が軽く、遅れると地平線に穴があいて見えるので、順番を待たせない
+    if (job.png && job.z < WINTER_ZOOM) return run(job);
     return new Promise((resolve, reject) => {
       waiting.push({ job, signal, resolve, reject });
       next();

@@ -137,6 +137,21 @@ const speed = (() => {
     }
   }
 
+  // 地形の 1 枚ごとの絵は 30 枚までしか覚えておかれず、見える地形がそれより多いと、毎コマ全部を描き直して 10 倍近く遅くなる。
+  // メモリーの許す範囲で、見えている枚数まで増やす
+  const MEMORY = (touch ? 200 : 450) * 2 ** 20; // バイト
+  function keepGround() {
+    const rtt = map.painter?.renderToTexture;
+    const prepare = rtt?.prepareForRender;
+    if (!prepare || !rtt.pool?._objects || Object.hasOwn(rtt, 'prepareForRender')) return;
+    rtt.prepareForRender = function (...args) {
+      const groups = this._stacks?.length || 1; // 文字や立体を挟むと、1 枚の地形に絵が何枚か要る
+      prepare.apply(this, args);
+      const most = Math.floor(MEMORY / (this.pool._tileSize ** 2 * 8)); // 1 画素に、色と奥行きで 8 バイト
+      this.pool._size = Math.max(30, this.pool._objects.length, Math.min(most, this._renderableTiles.length * groups));
+    };
+  }
+
   // 「どの写真や線が、地形のどの 1 枚に重なるか」を毎コマ計算し直しているので、見える地形が変わらない間は前の答えを使う
   function rememberOverlaps() {
     const tiles = map.terrain?.tileManager;
@@ -206,6 +221,7 @@ const speed = (() => {
   else map.once('load', skipLabelDepth);
   map.on('terrain', () => {
     fitTerrain();
+    keepGround();
     rememberOverlaps();
     aimDepth();
   });
