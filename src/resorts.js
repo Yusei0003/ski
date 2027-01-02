@@ -234,6 +234,7 @@ window.RESORTS = [
       { ids: [194602311, 281477352, 281477403], tower: '#2e3836', pad: '#c8792f', frame: '#33383a', seat: '#1f2224' },
     ],
     buildings: true, // 建物を立体表示する (data/niseko-buildings.js)
+    models: true, // HANAZONO EDGE (src/models/niseko.js)
     // OSM に高さが無い主な建物の補正 (名前と照合)。階数は宿泊・会場案内サイトの記載による
     buildingOverrides: [
       { match: /Hilton Niseko Village/, levels: 16, color: '#efece5' }, // 18階とする案内もある
@@ -499,6 +500,7 @@ window.RESORTS = [
       },
     ],
     buildings: true, // 建物を立体表示する (data/geto-buildings.js)
+    models: true, // 夏油高原スキーセンター (src/models/geto.js)
     // 公式サイト (2026-12-31)。A1・A3・A4 に照明があるが、今季は第1ペアリフトだけの営業なので、その周りだけ照らす
     night: [{ hours: '2026/12/12〜2027/2/28 の土日祝と 12/26〜1/3 16:00〜20:00 (第1ペアリフト)', runs: ['A3', 'A1', 'A4'], clip: [140.903, 39.2342, 400] }],
     areas: [{ name: '夏油高原スキー場', match: /夏油|geto/i, center: [140.897, 39.238] }],

@@ -3,7 +3,7 @@
 //
 // OpenStreetMap の建物の形 (data/<id>-buildings.js) を、three.js で屋根付きの立体にして地図に重ねる。
 //   高さ … OSM の height / building:levels → resorts.js の buildingOverrides → 種類と面積からの推定 の順
-//   地面 … 国土地理院の標高タイル (地形の表示と同じ dem_png z14) を直接読んで、建物ごとの地面の高さを求める
+//   地面 … ground.js から地形表示と同じ z14 の地面の高さを求める
 //   屋根 … roof:shape があればそれ、無ければ小さい建物は切妻・寄棟、大きい建物は平屋根。冬は雪が積もった色
 // 施設 (リフト乗り場・レストラン・ホテルなど) は名前付きのラベルを出す。
 // リフトのワイヤーと支柱 (lifts3d.js)・いすとゴンドラ (carriers3d.js)・木 (trees3d.js)・樹氷 (juhyo3d.js)・雪面 (snow3d.js)・
@@ -230,19 +230,86 @@ const buildings3d = (() => {
   // 点の標高 (m) を一度にまとめて求める。読めなかった点は null。冬は雪面の高さ
   const elevations = (points) => elevationsAt(points.map(tileCoord));
   // 雪の無い、元の標高。コースの標高や斜度の数字に使う
-  const summerElevations = (points) => elevationsAt(points.map(tileCoord), true);
+  const summerElevations = (points, samples) => elevationsAt(points.map(tileCoord), true, samples);
+
+  // 元の標高のうちコースに必要な画素だけを、通し番号の差分と Float32 の組で保存する。
+  // ground.js のレーザー標高と通常の標高の境目にある、1cm 未満の補間値もそのまま使う。
+  const stride = 256 * 2 ** DEM_ZOOM;
+  function decodeRouteHeights(packed) {
+    if (typeof packed !== 'string' || !packed.length || packed.length > 2000000) return null;
+    try {
+      const bytes = Uint8Array.from(atob(packed), (c) => c.charCodeAt(0));
+      const view = new DataView(bytes.buffer);
+      const samples = new Map();
+      let index = 0, key = 0;
+      while (index < bytes.length) {
+        let delta = 0, factor = 1, byte;
+        do {
+          if (index >= bytes.length || factor > stride * stride) return null;
+          byte = bytes[index++];
+          delta += (byte & 127) * factor;
+          factor *= 128;
+        } while (byte & 128);
+        key += delta;
+        if (!delta || key >= stride * stride || index + 4 > bytes.length) return null;
+        const height = view.getFloat32(index, true);
+        if (!Number.isFinite(height)) return null;
+        samples.set(key, height);
+        index += 4;
+      }
+      return samples;
+    } catch {
+      return null;
+    }
+  }
+
+  const routeBundles = new Map();
+  function loadRouteHeights(id) {
+    const cached = routeBundles.get(id);
+    if (cached) {
+      routeBundles.delete(id);
+      routeBundles.set(id, cached);
+      return cached;
+    }
+    const pending = new Promise((resolve) => {
+      const script = document.createElement('script');
+      // 読めない・遅いときは元の標高タイルで続行する。
+      const finish = () => {
+        clearTimeout(timer);
+        script.onload = script.onerror = null;
+        script.remove();
+        const data = window.SKI_ROUTE_HEIGHTS?.[id];
+        if (window.SKI_ROUTE_HEIGHTS) delete window.SKI_ROUTE_HEIGHTS[id];
+        const samples = data?.zoom === DEM_ZOOM ? decodeRouteHeights(data.pixels) : null;
+        if (!samples && routeBundles.get(id) === pending) routeBundles.delete(id);
+        resolve(samples);
+      };
+      const timer = setTimeout(finish, 1500);
+      script.async = true;
+      script.src = `data/${id}-heights.js`;
+      script.onload = script.onerror = finish;
+      document.head.appendChild(script);
+    });
+    routeBundles.set(id, pending);
+    if (routeBundles.size > 3) routeBundles.delete(routeBundles.keys().next().value);
+    return pending;
+  }
 
   // coords は z14 のタイル座標 [x, y] (整数部がタイルの番号)
-  async function elevationsAt(coords, summer = false) {
+  async function elevationsAt(coords, summer = false, samples = null) {
     // 地図の地形と同じ補間にする (画素の左上の角をその画素の標高とし、右と下の画素とのあいだを補間)。
     // 半画素でもずれると、斜面では 1m 近い差になって、物が地面に埋もれたり浮いたりする
     const tiles = new Map();
-    const pixel = 1 / 256;
     for (const [x, y] of coords) {
-      for (const [a, b] of [[x, y], [x + pixel, y], [x, y + pixel], [x + pixel, y + pixel]]) tiles.set(`${Math.floor(a)}/${Math.floor(b)}`, null);
+      const x0 = Math.floor(x * 256), y0 = Math.floor(y * 256);
+      for (let py = y0; py <= y0 + 1; py++) {
+        for (let px = x0; px <= x0 + 1; px++) {
+          if (!samples?.has(py * stride + px)) tiles.set(`${px >> 8}/${py >> 8}`, null);
+        }
+      }
     }
     await Promise.all([...tiles.keys()].map(async (k) => tiles.set(k, await ground.heights(DEM_ZOOM, ...k.split('/').map(Number), summer))));
-    const at = (px, py) => tiles.get(`${px >> 8}/${py >> 8}`)?.[(py & 255) * 256 + (px & 255)];
+    const at = (px, py) => samples?.get(py * stride + px) ?? tiles.get(`${px >> 8}/${py >> 8}`)?.[(py & 255) * 256 + (px & 255)];
     return coords.map(([x, y]) => {
       const x0 = Math.floor(x * 256);
       const y0 = Math.floor(y * 256);
@@ -1114,6 +1181,8 @@ const buildings3d = (() => {
   return {
     load,
     updatePois,
+    loadRouteHeights,
+    tileCoord, // scripts/build-route-heights.cjs でも同じ画素を読む
     elevations: summerElevations, // [経度, 緯度] の並び → 元の標高 (m) の並び。コースの数字と、頂上から麓までの道のり探しに使う
     snowElevations: elevations, // 同じ形で、立体の物を置く高さ。冬は雪面
     // 地形の誇張を変えたとき (スライダーを動かしている間は作り直さない)

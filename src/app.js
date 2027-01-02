@@ -1335,6 +1335,7 @@ function renderList(el, items, describe, onClick, emptyText, groupByArea = false
 async function selectResort(resort) {
   stopTour();
   const token = ++loadToken;
+  const routeHeights = buildings3d.loadRouteHeights(resort.id);
   current = null;
   returnTarget = null;
   $('demo').disabled = true;
@@ -1428,7 +1429,7 @@ async function selectResort(resort) {
   }
   areas.sort((a, b) => (a.name === 'その他') - (b.name === 'その他') || b.labelAt[1] - a.labelAt[1]);
   // routes: null は計算中。標高を読んでから loadRoutes で入れる
-  current = { resort, features, runs, lifts, bounds, areas, area: null, network: null, routes: null };
+  current = { resort, features, runs, lifts, bounds, areas, area: null, network: null, routes: null, routeHeights };
   if (scenery.time === 'night') applyLook(); // 夜の暗さは、ナイターのあるスキー場かどうかで変わる
 
   map.getSource('ski').setData({ type: 'FeatureCollection', features });
@@ -1451,7 +1452,9 @@ async function selectResort(resort) {
 async function loadRoutes(token) {
   const own = current;
   try {
-    const network = await buildRunNetwork(own.features, buildings3d.elevations);
+    const samples = await own.routeHeights;
+    if (token !== loadToken) return;
+    const network = await buildRunNetwork(own.features, (points) => buildings3d.elevations(points, samples));
     if (token !== loadToken) return;
     own.network = network;
     for (const run of own.runs.filter((r) => r.duplicate)) {
@@ -2112,14 +2115,19 @@ async function ensureAnalysis(item) {
   return item.analysis;
 }
 
-// 画面の地形は、引いているときや読み込みの途中では粗くて標高がずれるので、元の標高データから計算する
-async function analyzeFromData(item) {
-  const key = (p) => p.join();
+function profilePoints(item) {
   const path = makePathSampler(item.coords);
   const n = Math.max(2, Math.min(400, Math.ceil(path.total / 20) + 1)); // analyzePath と同じ間隔
   const points = [item.coords[0], item.coords.at(-1)];
   for (let i = 0; i < n; i++) points.push(path.at((path.total * i) / (n - 1)));
-  const heights = await buildings3d.elevations(points);
+  return points;
+}
+
+// 画面の地形は、引いているときや読み込みの途中では粗くて標高がずれるので、元の標高データから計算する
+async function analyzeFromData(item) {
+  const key = (p) => p.join();
+  const points = profilePoints(item);
+  const heights = await buildings3d.elevations(points, await current?.routeHeights);
   const table = new Map(points.map((p, i) => [key(p), heights[i]]));
   item.analysis = analyzePath(item, (p) => table.get(key(p)) ?? null);
 }
