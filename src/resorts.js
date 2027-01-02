@@ -56,7 +56,7 @@
 window.RESORTS = [
   {
     id: 'hakuba',
-    models: true, // 作り込んだ建物がある (src/models/hakuba.js)
+    models: ['hakuba', 'hakuba-goryu'],
     region: '甲信越',
     name: '白馬バレー',
     sub: '長野県 / 7スキー場',
@@ -82,6 +82,13 @@ window.RESORTS = [
         tower: '#747b80', frame: '#3b4045', seat: '#2c3034',
         cabins: [{ frame: '#eceeed', belt: '#1d2023', body: '#f3f4f2', base: '#3a3e42' }],
       },
+      // 五竜プレイグラウンドの昼・夜の写真、いいもりの滑走写真を参照。寸法と小屋の位置は写真からの推定。
+      { ids: [309911074], tower: '#6d726d', station: '#4a4540', frame: '#a3aaa6', seat: '#414748', pad: '#88764c',
+        terminal: { length: 16, shell: 'arched', hut: '#c9c4a8', hutSide: -1, fence: '#987758' } },
+      { ids: [309911073], tower: '#767f7c', station: '#696f6d', frame: '#bbc0b9', seat: '#666662', pad: '#9c7340',
+        terminal: { hut: '#a9a697', hutSide: 1, fence: '#9d623d' } },
+      { ids: [309911077], tower: '#5f5350', station: '#70655a', frame: '#b3b7af', seat: '#645b5a', pad: '#ad7646',
+        terminal: { hut: '#b5ac99', hutSide: -1, fence: '#9d623d' } },
       // Hakuba47
       { ids: [309911066], cabins: [{ frame: '#1f7f78', belt: '#e6ebe8', body: '#1d837b', roof: '#e9eceb', base: '#3b4246' }] },
       // 岩岳
@@ -105,6 +112,10 @@ window.RESORTS = [
       309732717: '栂池第1ペア: 2026-27 シーズンは運行休止',
     },
     renewedLifts: {
+      // ナイターに使う3基は公式の表記にそろえる。
+      309911073: { name: 'とおみ第2ペアリフト', 'name:ja': 'とおみ第2ペアリフト' },
+      309911074: { name: 'とおみスカイフォーリフト', 'name:ja': 'とおみスカイフォーリフト' },
+      309911077: { name: 'いいもり第6ペアリフト', 'name:ja': 'いいもり第6ペアリフト' },
       // 旧「ノア」は 2024 年に引退。新ゴンドラはほぼ真横に平行して架けられたので、線はそのまま使う
       309728747: { name: '岩岳ゴンドラリフト', 'name:en': 'Iwatake Gondola', 'aerialway:occupancy': '10' },
       // 旧「ハンの木第3クワッド」を 6 人乗りに架け替え (2026-27)
@@ -170,6 +181,10 @@ window.RESORTS = [
       ソフトクリームコース: [454570752],
       メリーランドコース: [454570754],
       とおみゲレンデ: [454570762, 454570764],
+      // 2 本ともアルプス平のリフト降り場から合流する下り。谷側の端で同名の1本にまとめると、片側を登り返す。
+      // 公式図に連絡区間個別の名前が無いので、出発側のリフトを使った表示名。
+      'アルプス第3ペア側の連絡路': [454570743],
+      'アルプス第4ペア側の連絡路': [454570744],
     },
     splits: {
       454682853: [{ at: [137.841642, 36.725474], name: 'サウス' }],

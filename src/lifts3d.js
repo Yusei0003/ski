@@ -544,6 +544,7 @@ const lifts3d = (() => {
         const spot = (a, b) => [e + f[0] * a + f[1] * b, -(nn + f[1] * a - f[0] * b)];
         const up = ([x, z], y) => [x, y, z];
         const wide = half + (k.ropes || 0);
+        const terminal = look.terminal;
         if (look.indoor) {
           // 滑車も建物と一緒に作ってある
         } else if (look.housed) {
@@ -552,7 +553,7 @@ const lifts3d = (() => {
           pushLayers(solid, [{ y: cable - 0.15, points: wheel, color: dark }, { y: cable + 0.15, points: wheel, color: dark }], steel);
         } else if (express) {
           // 減速する機械の覆い: 外側の端が丸い、長い屋根
-          const length = k === KINDS.chair_lift ? 13 : 16;
+          const length = terminal?.length ?? (k === KINDS.chair_lift ? 13 : 16);
           const outline = (grow) => {
             const r = wide + 1.1 + grow;
             const arc = Array.from({ length: 7 }, (_, j) => {
@@ -561,14 +562,25 @@ const lifts3d = (() => {
             });
             return [...arc, spot(length + grow, -r), spot(length + grow, r)];
           };
+          const arched = terminal?.shell === 'arched';
           pushLayers(solid, [
             { y: cable - 0.05, points: outline(-0.5), color: dark },
             { y: cable + 0.35, points: outline(0), color: housing },
             { y: cable + 0.85, points: outline(0), color: window },
-            { y: cable + 1.45, points: outline(-0.06), color: housing },
-            { y: cable + 1.85, points: outline(-0.35), color: housing },
-            { y: cable + 2.1, points: outline(-0.9), color: housing },
+            { y: cable + (arched ? 1.65 : 1.45), points: outline(-0.06), color: housing },
+            { y: cable + (arched ? 2.45 : 1.85), points: outline(-0.35), color: housing },
+            { y: cable + (arched ? 3.0 : 2.1), points: outline(-0.9), color: housing },
+            ...(arched ? [{ y: cable + 3.27, points: outline(-1.7), color: housing }] : []),
           ], top);
+          if (arched) {
+            // 濃色の覆いに並ぶ縦の補強材と、進入側の梁。
+            for (const side of [-1, 1]) {
+              for (const a of [0.8, 4.4, 8, 11.6, 15.2]) {
+                pushBox(solid, up(spot(a, side * (wide + 1.07)), cable + 0.98), f, 0.14, 0.13, 1.28, steel);
+              }
+            }
+            pushBox(solid, up(spot(length - 0.15, 0), cable + 0.12), f, 0.24, 2 * wide + 1.75, 0.25, steel);
+          }
           for (const a of [0.5, length * 0.72]) {
             pushPole(solid, up(spot(a, 0), foot), up(spot(a, 0), cable + 0.1), 0.6, 0.5, steel);
             const [p, q] = [spot(a, -wide * 0.9), spot(a, wide * 0.9)];
@@ -583,7 +595,26 @@ const lifts3d = (() => {
           for (const a of [-0.4, 3.6]) pushPole(solid, up(spot(a, 0), foot), up(spot(a, 0), cable + 0.5), 0.4, 0.35, steel);
         }
         // 係の人の小屋。乗り場の横に置く
-        if (!look.housed && k !== KINDS.t_bar && k !== KINDS.cable_car) {
+        if (terminal) {
+          const lower = i === (ground[0] <= ground[n - 1] ? 0 : n - 1);
+          const floor = ground[i];
+          const along = express ? (lower ? 1.2 : 4.4) : 0.8;
+          const side = (wide + (express ? 3.9 : 2.35)) * terminal.hutSide;
+          const hut = spot(along, side);
+          const length = express && lower ? 5.6 : 3.5;
+          pushBox(solid, up(hut, floor + 0.25), f, length, 2.85, 4.15, color(terminal.hut));
+          pushBox(solid, up(spot(along, side - terminal.hutSide * 1.436), floor + 1.63), f, length * 0.7, 0.045, 0.87, window);
+          pushBox(solid, up(hut, floor + 2.48), f, length + 0.55, 3.4, 0.28, steel, top);
+          if (lower) {
+            const rail = color(terminal.fence);
+            const edge = -terminal.hutSide * (wide + 1.1);
+            // 柵は搬器の下を空けて、乗車列の外側に置く。
+            for (const a of [-4, -1.7, 0.6]) {
+              pushPole(solid, up(spot(a, edge), floor - 0.55), up(spot(a, edge), floor + 1), 0.052, 0.052, rail, 4);
+            }
+            pushTube(solid, up(spot(-4, edge), floor + 0.83), up(spot(0.6, edge), floor + 0.83), 0.043, rail, 4);
+          }
+        } else if (!look.housed && k !== KINDS.t_bar && k !== KINDS.cable_car) {
           const hut = spot(express ? 9 : 4.5, wide + 3.6);
           const floor = ground[i];
           pushBox(solid, up(hut, floor - 1), f, 2.6, 2.2, 4, housing);
