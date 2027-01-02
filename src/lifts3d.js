@@ -335,6 +335,20 @@ const lifts3d = (() => {
   // ------------------------------------------------------------------ 支柱の上の細かい形
 
   const DETAIL_REACH = 450; // これより近い支柱だけに、滑車や足場を描く (m)
+  const ACE_ARM = 0.76; // エース第3の横梁。ワイヤーの中心から上へ
+
+  // 横梁側の金具と、滑車列と一緒に傾く足場側の金具を、回転軸上の同じ点でつなぐ。
+  function hangWalkway(head, train, { half, outerRope, walk, deckY, length, steel }) {
+    const joint = outerRope + 0.32; // 最も外のワイヤーより外側
+    for (const side of [-1, 1]) {
+      pushBox(head, [0, 0.63, side * (half + joint - 0.12)], [1, 0], 0.44, 0.38, 0.22, steel);
+      pushTube(head, [0, 0.67, side * (half + joint - 0.06)], [0, 0, side * (half + joint)], 0.08, steel, 4);
+      pushTube(head, [0, 0.64, side * (half + joint - 0.48)], [0, 0.12, side * (half + joint)], 0.052, steel, 4);
+    }
+    for (const x of [-length * 0.32, length * 0.32]) {
+      pushTube(train, [0, 0, joint], [x, deckY - 0.01, walk], 0.055, steel, 4);
+    }
+  }
 
   // 進む向きを +x、右を +z、ワイヤーの高さを y = 0 とした形。
   // head … 腕の上の枠 (整備のときにワイヤーを持ち上げるもの)。train … 片側の滑車の列と、外側の足場
@@ -364,9 +378,122 @@ const lifts3d = (() => {
     }
     const walk = (k.ropes || 0) + 0.8;
     const length = wheels * 0.55 + 0.6;
-    pushBox(train, [0, -0.55, walk], [1, 0], length, 0.5, 0.05, steel);
+    const deckY = -0.55;
+    pushBox(train, [0, deckY, walk], [1, 0], length, 0.5, 0.05, steel);
+    hangWalkway(head, train, { half, outerRope: k.ropes || 0, walk, deckY, length, steel });
     pushTube(train, [-length / 2, 0.45, walk + 0.25], [length / 2, 0.45, walk + 0.25], 0.03, steel, 3);
-    for (const x of [-length / 2, 0, length / 2]) pushTube(train, [x, -0.55, walk + 0.25], [x, 0.45, walk + 0.25], 0.03, steel, 3);
+    for (const x of [-length / 2, 0, length / 2]) pushTube(train, [x, deckY, walk + 0.25], [x, 0.45, walk + 0.25], 0.03, steel, 3);
+    return { head, train };
+  }
+
+  // エース第3の架け替えに使われた旧キング第3クワッドの鋼柱を参考にする。
+  // ボルトや基礎の寸法、各柱の高さ・位置は実測値ではない。
+  function aceTower(THREE, buf, { spot, f, ground, foot, cable, half, winter, pad }) {
+    const [steel, flange, concrete, snow] = ['#8c9aa3', '#66777e', '#929596', '#e9eff3'].map((hex) => new THREE.Color(hex));
+    const top = cable + ACE_ARM;
+    const tall = top - ground;
+    const radius = (y) => 0.50 - 0.19 * Math.max(0, Math.min(1, (y - ground) / tall));
+    const box = (a, b, y, l, w, h, col, lid) => pushBox(buf, spot(a, b, y), f, l, w, h, col, lid);
+    const pier = (y, r) => Array.from({ length: 8 }, (_, i) => {
+      const t = (i + 0.5) * Math.PI / 4;
+      const [x, , z] = spot(r * Math.cos(t), r * Math.sin(t), y);
+      return [x, z];
+    });
+    pushLayers(buf, [
+      { y: foot, points: pier(foot, 0.91), color: concrete },
+      { y: ground + 0.21, points: pier(ground, 0.82), color: concrete },
+      { y: ground + 0.32, points: pier(ground, 0.73), color: concrete },
+    ], winter ? snow : concrete);
+    pushPole(buf, spot(0, 0, ground + 0.28), spot(0, 0, top), 0.50, radius(top), steel, 12);
+    for (const y of [ground + 0.34, ground + tall * 0.34, ground + tall * 0.68]) {
+      const r = radius(y) + 0.075;
+      pushLayers(buf, [
+        { y: y - 0.055, points: pier(y, r), color: flange },
+        { y: y + 0.055, points: pier(y, r), color: flange },
+      ], steel);
+    }
+    if (winter && pad) {
+      const cover = new THREE.Color(pad);
+      const seam = new THREE.Color('#91752f');
+      const lower = ground + 0.32;
+      const upper = ground + 2.02;
+      pushLayers(buf, [
+        { y: lower, points: pier(lower, 0.69), color: cover },
+        { y: upper, points: pier(upper, 0.61), color: cover },
+      ], cover);
+      for (const [y, r] of [[lower + 0.21, 0.686], [upper - 0.23, 0.626]]) {
+        pushPole(buf, spot(0, 0, y), spot(0, 0, y + 0.045), r, r, seam, 8);
+      }
+    }
+    // 柱から離して据えたはしご。途中の金具と、横梁の点検口まで連続させる。
+    const stepAt = (y, side) => spot(-radius(y) - 0.21, side * 0.20, y);
+    for (const side of [-1, 1]) {
+      pushTube(buf, stepAt(ground + 1.5, side), stepAt(top + 0.19, side), 0.027, steel, 4);
+      for (const y of [ground + tall * 0.28, ground + tall * 0.58, top - 0.32]) {
+        pushTube(buf, spot(-radius(y) + 0.035, side * 0.20, y), stepAt(y, side), 0.032, flange, 4);
+      }
+    }
+    for (let y = ground + 1.65; y < top; y += 0.34) {
+      pushTube(buf, stepAt(y, -1), stepAt(y, 1), 0.019, steel, 4);
+    }
+    // 梁の両端と柱頭の斜めの補強材。
+    box(0, top, 0, 0.60, half * 2 + 0.82, 0.43, steel, winter ? snow : steel);
+    for (const side of [-1, 1]) {
+      pushTube(buf, spot(0, side * 0.22, cable + 0.22), spot(0, side * 1.32, cable + 0.70), 0.12, flange, 4);
+    }
+  }
+
+  function aceTowerParts(THREE, k) {
+    const [steel, zinc, rubber] = ['#8798a1', '#bac5ca', '#252d33'].map((hex) => new THREE.Color(hex));
+    const head = { pos: [], nor: [], col: [] };
+    const train = { pos: [], nor: [], col: [] };
+    const half = k.gauge / 2;
+    const box = (buf, x, y, z, l, w, h, col) => pushBox(buf, [x, y, z], [1, 0], l, w, h, col);
+    // 横梁の点検通路と、ロープを吊り上げる上枠。中央ははしごの出入口。
+    box(head, 0, 1.86, 0, 0.14, half * 2 + 0.22, 0.13, zinc);
+    for (const side of [-1, 1]) {
+      box(head, -0.44, 0.82, side * (half + 0.40) / 2, 0.65, half - 0.08, 0.12, steel);
+      for (const end of [half - 0.11, half * 0.24]) {
+        pushTube(head, [0, 0.9, side * half * 0.56], [0, 1.86, side * end], 0.060, steel, 4);
+      }
+      for (const y of [1.19, 1.52]) {
+        pushTube(head, [-0.72, y, side * 0.24], [-0.72, y, side * (half + 0.10)], 0.027, steel, 4);
+      }
+      for (const z of [0.24, half * 0.53, half + 0.10]) {
+        pushTube(head, [-0.72, 0.85, side * z], [-0.72, 1.52, side * z], 0.028, steel, 4);
+      }
+      pushTube(head, [0, 0.65, side * (half - 0.33)], [0, 0, side * (half - 0.33)], 0.1, steel, 4);
+    }
+
+    // 溝の中央を既存のワイヤーの軸に合わせ、外側に輪縁と軸受けを並べる。
+    for (let i = 0; i < 8; i++) {
+      const x = (i - 3.5) * 0.51;
+      const y = -0.23;
+      pushTube(train, [x, y, -0.063], [x, y, 0.063], 0.218, rubber, 10);
+      for (const side of [-1, 1]) {
+        const face = side * 0.093;
+        pushTube(train, [x, y, side * 0.052], [x, y, face], 0.244, rubber, 10);
+        const ring = (n) => [x + 0.20 * Math.cos(n * Math.PI / 4), y + 0.20 * Math.sin(n * Math.PI / 4), face];
+        for (const n of [0, 2, 4, 6]) {
+          pushQuad(train, [x, y, face], ring(n), ring(n + 1), ring(n + 2), zinc, [x, y, 0]);
+        }
+      }
+      box(train, x, y, -0.125, 0.18, 0.07, 0.16, steel);
+      box(train, x, y, 0.107, 0.08, 0.03, 0.08, steel);
+    }
+    for (const x of [-1.53, -0.51, 0.51, 1.53]) box(train, x, -0.27, -0.137, 0.72, 0.105, 0.23, steel);
+    for (const x of [-1.02, 1.02]) box(train, x, -0.31, -0.21, 1.38, 0.12, 0.21, steel);
+    box(train, 0, -0.33, -0.31, 2.0, 0.12, 0.24, steel);
+    pushTube(train, [0, 0, -0.33], [0, -0.33, -0.33], 0.1, steel, 4);
+
+    const [length, walk, deckY] = [4.1, 0.81, -0.48];
+    box(train, 0, deckY, walk, length, 0.54, 0.065, steel);
+    hangWalkway(head, train, { half, outerRope: 0, walk, deckY, length, steel });
+    for (const x of [-1.74, -1.16, -0.58, 0, 0.58, 1.16, 1.74]) {
+      box(train, x, deckY + 0.038, walk, 0.038, 0.51, 0.015, zinc);
+    }
+    for (const y of [-0.10, 0.32]) pushTube(train, [-1.97, y, 1.05], [1.97, y, 1.05], 0.026, zinc, 4);
+    for (const x of [-1.97, -0.65, 0.65, 1.97]) pushTube(train, [x, deckY, 1.05], [x, 0.32, 1.05], 0.03, steel, 4);
     return { head, train };
   }
 
@@ -381,9 +508,10 @@ const lifts3d = (() => {
   // 近くの支柱の細かい形。towers は { type (形の種類), x, y, z, f: 向き, half, pitch: ワイヤーの傾き }
   function createDetails(THREE, towers, types, material) {
     const group = new THREE.Group();
-    const meshes = types.map(({ k, steel, dark, shape }, i) => {
+    const meshes = types.map(({ k, steel, dark, shape, ace }, i) => {
       const count = towers.filter((t) => t.type === i).length;
-      const { head, train } = shape ? shape.towerParts(THREE, k) : towerParts(THREE, k, steel, dark);
+      const parts = shape ? shape.towerParts(THREE, k) : ace ? aceTowerParts(THREE, k) : towerParts(THREE, k, steel, dark);
+      const { head, train } = parts;
       const made = [[head, count], [train, count * 2]].map(([buf, n]) => {
         const mesh = new THREE.InstancedMesh(toGeometry(THREE, buf), material, n);
         mesh.frustumCulled = false;
@@ -465,8 +593,9 @@ const lifts3d = (() => {
         const d = half * side + rope;
         return [pts[i][0] + facing[i][1] * d, y, -(pts[i][1] - facing[i][0] * d)];
       };
-      const typeKey = `${kind}${steel.getHexString()}${look.shape || ''}`;
-      if (!detailTypes.has(typeKey)) detailTypes.set(typeKey, { k, steel, dark, shape, index: detailTypes.size });
+      const ace = look.towerStyle === 'ace3';
+      const typeKey = `${kind}${steel.getHexString()}${look.shape || look.towerStyle || ''}`;
+      if (!detailTypes.has(typeKey)) detailTypes.set(typeKey, { k, steel, dark, shape, ace, index: detailTypes.size });
 
       for (let i = 0; i < n; i++) {
         const [e, nn] = pts[i];
@@ -483,10 +612,13 @@ const lifts3d = (() => {
         const spot = (a, b, y) => [e + f[0] * a + f[1] * b, y, -(nn + f[1] * a - f[0] * b)];
         // ワイヤーを支える滑車の列の傾き。前後のワイヤーにそろえる
         const pitch = Math.atan2((cable - ground[i - 1] - height[i - 1]) / lengths[i - 1] + (ground[i + 1] + height[i + 1] - cable) / lengths[i], 2);
-        if (shape) {
-          shape.tower(THREE, solid, { spot, f, ground: ground[i], foot, cable, half, winter, index: i - (look.indoor ? 1 : 0) });
-          pushLine(poles, [e, ground[i], -nn], [e, cable, -nn], 0.7);
-          pushLine(poles, beside(i, -1, cable), beside(i, 1, cable), 0.3);
+        if (shape || ace) {
+          const tower = { spot, f, ground: ground[i], foot, cable, half, winter };
+          if (shape) shape.tower(THREE, solid, { ...tower, index: i - (look.indoor ? 1 : 0) });
+          else aceTower(THREE, solid, { ...tower, pad: look.pad });
+          const beam = cable + (ace ? ACE_ARM : 0);
+          pushLine(poles, [e, ground[i], -nn], [e, beam, -nn], 0.7);
+          pushLine(poles, beside(i, -1, beam), beside(i, 1, beam), 0.3);
           details.push({ type: detailTypes.get(typeKey).index, x: e, y: cable, z: -nn, f, half, pitch });
           continue;
         }

@@ -120,6 +120,8 @@
   - いすとゴンドラも動く。乗車中は前や反対側のいすも見える。人数とフードの有無は OpenStreetMap の登録に合わせ、速さは、所要時間の登録が無ければ標準的な値で補う。景色が見やすいよう、数は標準的な間隔の半分にしている(`src/carriers3d.js` の `THIN`)
   - いす・ゴンドラ・支柱の形と色は、公式サイトなどの写真に合わせる(`src/resorts.js` の `liftLooks`)。写真で確かめられなかったリフトは、種類ごとの標準の色
   - グラン・ヒラフのエース第3クワッドは、[公式のリニューアル写真](https://www.grand-hirafu.jp/news/a3-renewal/)を参考に、旧キング第3クワッドから移設された搬器の丸い透明フード、黒い縁、銀色の吊り金具と4人分の座席を立体化した。寸法は写真からの推定。詳細カードから[公式の運行状況](https://www.grand-hirafu.jp/snow/status/)を確認できる。
+    - 支柱は[設備の移設に関する発表](https://www.tokyu-land.co.jp/news/uploads/4a183a5af13f00c640e04aad69891b6ecf06155d.pdf#page=2)と[移設前の旧キング第3クワッドの写真](https://www.skijapan.com/blogs/king-hooded-lift-upgrades/)を参照。先細りの鋼柱と継ぎ目、はしご、横梁、滑車列、点検足場を描く。基礎や付属部材の寸法は推定。支柱の配置には従来の地図データを使う。
+  - 共通形の滑車列では、横梁側の金具と点検足場側の金具を滑車列の回転軸上で接続する。足場が索道の勾配に合わせて傾いても、横梁との接続を保つ。
   - 白馬五竜のとおみスカイフォー、とおみ第2ペア、いいもり第6ペアは、[公式の現地写真](https://www.hakubagoryu.jp/ski/gelande/goryu-playground/)と[いいもりの滑走写真](https://ameblo.jp/9daime/entry-12660144805.html)に合わせ、覆いと小屋、支柱、搬器の色を設定した。乗降場の寸法や小屋の位置は推定。
   - 五竜テレキャビンのとおみ駅・アルプス平駅と Alps360 は、OpenStreetMap の外形、[現地写真](https://shinshu-style.com/matsumoto-region/vill-hakuba/nn405/)と[外観の写真](https://ameblo.jp/9daime/entry-12853619912.html)から立体化した。残りの五竜の索道も [公式のパトロール写真](https://www.hakubagoryu.jp/information/patrol-blog/10229/)や[ミルキーフォーの乗車写真](https://ameblo.jp/9daime/entry-12589369586.html)などを参考に、搬器、固定式・高速式の乗降場、機械室を設定した。写真が限られる乗降場は地図の位置と確認できる同型機を基にした。
 

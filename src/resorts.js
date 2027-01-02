@@ -266,7 +266,7 @@ window.RESORTS = [
       { ids: [22650058], posts: [30, 112, 370, 612, 1018, 1063, 1438, 1521, 1567], form: 'round', cabins: [{ frame: '#26282b', belt: '#2b2e32', base: '#b4b8ba', glass: '#232830', arm: '#1e2124' }] },
       // エース第3へ移設した旧キング第3クワッドの搬器 (grand-hirafu.jp/news/a3-renewal/)
       {
-        ids: [22650071], chairStyle: 'ace3', hood: '#638b94', frame: '#a0a7aa', seat: '#282e31',
+        ids: [22650071], chairStyle: 'ace3', towerStyle: 'ace3', hood: '#638b94', frame: '#a0a7aa', seat: '#282e31',
         stationBuildings: [194602125, 194602181], // 旧ペアの乗降場。開口部のあるリフト側のモデルを使う
       },
       { ids: [22650153], hood: '#4a5359' },
