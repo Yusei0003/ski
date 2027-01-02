@@ -450,7 +450,7 @@ const lifts3d = (() => {
         lengths.push(len);
         dirs.push([dx / len, dy / len]);
       }
-      const express = isExpress(lift.tags, kind, lengths.reduce((a, b) => a + b, 0));
+      const express = look.express ?? isExpress(lift.tags, kind, lengths.reduce((a, b) => a + b, 0));
       const { ground, height } = cableHeights(lift, lengths, exag);
       // 支柱での向き: 前後の区間の間
       const facing = pts.map((_, i) => {
@@ -544,7 +544,10 @@ const lifts3d = (() => {
         const spot = (a, b) => [e + f[0] * a + f[1] * b, -(nn + f[1] * a - f[0] * b)];
         const up = ([x, z], y) => [x, y, z];
         const wide = half + (k.ropes || 0);
-        const terminal = look.terminal;
+        const lower = i === (ground[0] <= ground[n - 1] ? 0 : n - 1);
+        const terminal = look.terminal && { ...look.terminal, ...look.terminal[lower ? 'base' : 'summit'] };
+        const cover = terminal?.color ? color(terminal.color) : housing;
+        const roof = terminal?.color && !winter ? cover.clone().multiplyScalar(0.8) : top;
         if (look.indoor) {
           // 滑車も建物と一緒に作ってある
         } else if (look.housed) {
@@ -565,13 +568,13 @@ const lifts3d = (() => {
           const arched = terminal?.shell === 'arched';
           pushLayers(solid, [
             { y: cable - 0.05, points: outline(-0.5), color: dark },
-            { y: cable + 0.35, points: outline(0), color: housing },
+            { y: cable + 0.35, points: outline(0), color: cover },
             { y: cable + 0.85, points: outline(0), color: window },
-            { y: cable + (arched ? 1.65 : 1.45), points: outline(-0.06), color: housing },
-            { y: cable + (arched ? 2.45 : 1.85), points: outline(-0.35), color: housing },
-            { y: cable + (arched ? 3.0 : 2.1), points: outline(-0.9), color: housing },
-            ...(arched ? [{ y: cable + 3.27, points: outline(-1.7), color: housing }] : []),
-          ], top);
+            { y: cable + (arched ? 1.65 : 1.45), points: outline(-0.06), color: cover },
+            { y: cable + (arched ? 2.45 : 1.85), points: outline(-0.35), color: cover },
+            { y: cable + (arched ? 3.0 : 2.1), points: outline(-0.9), color: cover },
+            ...(arched ? [{ y: cable + 3.27, points: outline(-1.7), color: cover }] : []),
+          ], roof);
           if (arched) {
             // 濃色の覆いに並ぶ縦の補強材と、進入側の梁。
             for (const side of [-1, 1]) {
@@ -591,12 +594,14 @@ const lifts3d = (() => {
           const wheel = (r) => Array.from({ length: 14 }, (_, j) => spot(Math.cos((j / 14) * Math.PI * 2) * r, Math.sin((j / 14) * Math.PI * 2) * r));
           pushLayers(solid, [{ y: cable - 0.12, points: wheel(half - 0.1), color: dark }, { y: cable + 0.12, points: wheel(half - 0.1), color: dark }], steel);
           pushBox(solid, up(spot(1.2, 0), cable + 0.75), f, 5.6, 0.7, 0.5, steel);
-          if (k !== KINDS.t_bar) pushBox(solid, up(spot(0.4, 0), cable + 1.5), f, 3, 2.2, 1, housing, top);
+          if (k !== KINDS.t_bar) {
+            const motor = terminal?.motor || [3, 2.2, 1];
+            pushBox(solid, up(spot(0.4, 0), cable + 1 + motor[2] / 2), f, ...motor, cover, roof);
+          }
           for (const a of [-0.4, 3.6]) pushPole(solid, up(spot(a, 0), foot), up(spot(a, 0), cable + 0.5), 0.4, 0.35, steel);
         }
         // 係の人の小屋。乗り場の横に置く
         if (terminal) {
-          const lower = i === (ground[0] <= ground[n - 1] ? 0 : n - 1);
           const floor = ground[i];
           const along = express ? (lower ? 1.2 : 4.4) : 0.8;
           const side = (wide + (express ? 3.9 : 2.35)) * terminal.hutSide;
@@ -604,8 +609,21 @@ const lifts3d = (() => {
           const length = express && lower ? 5.6 : 3.5;
           pushBox(solid, up(hut, floor + 0.25), f, length, 2.85, 4.15, color(terminal.hut));
           pushBox(solid, up(spot(along, side - terminal.hutSide * 1.436), floor + 1.63), f, length * 0.7, 0.045, 0.87, window);
-          pushBox(solid, up(hut, floor + 2.48), f, length + 0.55, 3.4, 0.28, steel, top);
-          if (lower) {
+          if (terminal.pitchedHut) {
+            const a = length / 2 + 0.27;
+            const b = 1.7;
+            const outline = [spot(along - a, side - b), spot(along + a, side - b), spot(along + a, side + b), spot(along - a, side + b)];
+            const ridge = [spot(along - a, side - 0.04), spot(along + a, side - 0.04),
+              spot(along + a, side + 0.04), spot(along - a, side + 0.04)];
+            pushLayers(solid, [
+              { y: floor + 2.31, points: outline, color: steel },
+              { y: floor + 2.52, points: outline, color: steel },
+              { y: floor + 3.22, points: ridge, color: top },
+            ], top);
+          } else {
+            pushBox(solid, up(hut, floor + 2.48), f, length + 0.55, 3.4, 0.28, steel, top);
+          }
+          if (lower && terminal.fence) {
             const rail = color(terminal.fence);
             const edge = -terminal.hutSide * (wide + 1.1);
             // 柵は搬器の下を空けて、乗車列の外側に置く。

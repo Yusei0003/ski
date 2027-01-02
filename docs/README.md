@@ -120,6 +120,8 @@
   - いすとゴンドラも動く。乗車中は前や反対側のいすも見える。人数とフードの有無は OpenStreetMap の登録に合わせ、速さは、所要時間の登録が無ければ標準的な値で補う。景色が見やすいよう、数は標準的な間隔の半分にしている(`src/carriers3d.js` の `THIN`)
   - いす・ゴンドラ・支柱の形と色は、公式サイトなどの写真に合わせる(`src/resorts.js` の `liftLooks`)。写真で確かめられなかったリフトは、種類ごとの標準の色
   - 白馬五竜のとおみスカイフォー、とおみ第2ペア、いいもり第6ペアは、[公式の現地写真](https://www.hakubagoryu.jp/ski/gelande/goryu-playground/)と[いいもりの滑走写真](https://ameblo.jp/9daime/entry-12660144805.html)に合わせ、覆いと小屋、支柱、搬器の色を設定した。乗降場の寸法や小屋の位置は推定。
+  - 五竜テレキャビンのとおみ駅・アルプス平駅と Alps360 は、OpenStreetMap の外形、[現地写真](https://shinshu-style.com/matsumoto-region/vill-hakuba/nn405/)と[外観の写真](https://ameblo.jp/9daime/entry-12853619912.html)から立体化した。残りの五竜の索道も [公式のパトロール写真](https://www.hakubagoryu.jp/information/patrol-blog/10229/)や[ミルキーフォーの乗車写真](https://ameblo.jp/9daime/entry-12589369586.html)などを参考に、搬器、固定式・高速式の乗降場、機械室を設定した。写真が限られる乗降場は地図の位置と確認できる同型機を基にした。
+
   - 支柱の位置は OpenStreetMap のリフトの線の折れ点。点が少ないリフトは標準的な間隔で補う。蔵王のロープウェイは、航空写真とレーザー測量の地形に写った支柱の足元から読み取った位置(`liftLooks` の `posts`。中央ロープウェイ 2 基、山麓線 4 基、山頂線 6 基)
   - **安比のビスタクワッド**は、1 本だけ専用の形にしてある(`src/models/appi-vista.js`)。いす(フード・「APPI」と 1 台ずつ違う番号・後ろの横断幕)、番号の付いた支柱、山麓と山頂の赤い駅、ゆっくり動く駅の中。乗ると、自分の板・安全バー・フードも見える
     - 形と色は [Signal-Lift の日本ケーブル編](https://signallift1.com/ski-resort-dictionary/highspeedliftns3/)の写真 4 枚、駅の大きさと場所は国土地理院の航空写真。大きさは、写真を撮った場所を計算して測った

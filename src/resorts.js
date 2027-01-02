@@ -56,7 +56,7 @@
 window.RESORTS = [
   {
     id: 'hakuba',
-    models: ['hakuba', 'hakuba-goryu'],
+    models: ['hakuba', 'hakuba-goryu', 'hakuba-goryu-gondola'],
     region: '甲信越',
     name: '白馬バレー',
     sub: '長野県 / 7スキー場',
@@ -78,13 +78,32 @@ window.RESORTS = [
       },
       // 五竜
       {
-        ids: [309911070, 309911071, 309911072, 309911073, 309911074, 309911075, 309911076, 309911077, 309911078, 309911079, 309911080, 309911081],
-        tower: '#747b80', frame: '#3b4045', seat: '#2c3034',
-        cabins: [{ frame: '#eceeed', belt: '#1d2023', body: '#f3f4f2', base: '#3a3e42' }],
+        ids: [309911071], housed: true, tower: '#727e81', form: 'box',
+        cabins: [{ frame: '#abb9bc', roof: '#e1e1da', belt: '#343635', body: '#dfded4', base: '#65645b', glass: '#254656', arm: '#858d8d' }],
       },
+      // アルプス第1。夏の写真にある赤の二人掛け搬器と、冬の乗降場の覆い。
+      { ids: [309911070], tower: '#555e5d', station: '#667678', frame: '#808f88', seat: '#9b331f',
+        terminal: { motor: [4.4, 3.9, 1.4], hut: '#88867c', hutSide: -1, fence: '#9d5141' } },
+      // 固定式のペア。第3・第4は公式パトロールブログの乗り場写真を参照。機械室・柵の寸法は目安。
+      { ids: [309911080], tower: '#66665d', station: '#7b776b', frame: '#7d837a', seat: '#595b52',
+        terminal: { hut: '#8b867a', hutSide: 1, pitchedHut: true } },
+      { ids: [309911081], tower: '#696b64', station: '#504941', frame: '#888c83', seat: '#636260', pad: '#bf823b',
+        terminal: { motor: [3.7, 2.5, 1], hut: '#a8a190', hutSide: -1, pitchedHut: true, fence: '#9d6352' } },
+      { ids: [309911079], tower: '#777068', station: '#675547', frame: '#8e9189', seat: '#66635b', pad: '#ae843d',
+        terminal: { hut: '#7d7063', hutSide: 1, pitchedHut: true, fence: '#98624d' } },
+      // とおみ第1。滑走記録に写る短い機械室とシンプルな搬器。
+      { ids: [309911072], tower: '#696966', station: '#4a443e', frame: '#9ba29b', seat: '#77726a',
+        terminal: { hut: '#80756a', hutSide: -1, pitchedHut: true } },
+      // ミルキーフォーは4人乗り固定式。第1高速ペアは2人乗りの自動循環式。
+      { ids: [309911076], express: false, tower: '#7c8383', station: '#637f6c', frame: '#889391', seat: '#414840',
+        terminal: { motor: [5.1, 4.1, 1.4], hut: '#b5ae99', hutSide: 1, fence: '#9d6751' } },
+      { ids: [309911078], express: true, tower: '#7a807b', station: '#545956', frame: '#959e97', seat: '#50594f',
+        terminal: { length: 10, hut: '#b8b6a5', hutSide: -1, fence: '#9d6751' } },
+      { ids: [309911075], tower: '#71777b', station: '#715043', frame: '#a6a9a7', seat: '#3c505a',
+        terminal: { length: 15, hut: '#a68770', hutSide: 1, pitchedHut: true, fence: '#99684f', summit: { color: '#58666c' } } },
       // 五竜プレイグラウンドの昼・夜の写真、いいもりの滑走写真を参照。寸法と小屋の位置は写真からの推定。
       { ids: [309911074], tower: '#6d726d', station: '#4a4540', frame: '#a3aaa6', seat: '#414748', pad: '#88764c',
-        terminal: { length: 16, shell: 'arched', hut: '#c9c4a8', hutSide: -1, fence: '#987758' } },
+        terminal: { length: 16, shell: 'arched', hut: '#c9c4a8', hutSide: -1, fence: '#987758', summit: { color: '#39768f' } } },
       { ids: [309911073], tower: '#767f7c', station: '#696f6d', frame: '#bbc0b9', seat: '#666662', pad: '#9c7340',
         terminal: { hut: '#a9a697', hutSide: 1, fence: '#9d623d' } },
       { ids: [309911077], tower: '#5f5350', station: '#70655a', frame: '#b3b7af', seat: '#645b5a', pad: '#ad7646',
