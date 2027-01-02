@@ -2040,6 +2040,11 @@ function renderInfo(item) {
     }
   }
   const via = !isLift && !item.isRoute && routeVia(item);
+  const goryu = current?.resort.id === 'hakuba' &&
+    (item.area === 'エイブル白馬五竜' || item.area === 'Hakuba47');
+  const official = isLift
+    ? '<a href="https://www.hakubagoryu.jp/ski/gelande/lift-and-gondola-status/" target="_blank" rel="noopener">公式のリフト・ゴンドラ運行状況</a>'
+    : '<a href="https://www.hakubagoryu.jp/ski/gelande/slope-conditions/" target="_blank" rel="noopener">公式のゲレンデ状況</a>';
   if (isLift && item.occupancy) stats.push(['定員', `${item.occupancy}人乗り`]);
   if (!isLift && GROOMING[item.grooming]) stats.push(['整備', GROOMING[item.grooming]]);
   if (!isLift && item.lit === 'yes') stats.push(['ナイター', item.litHours]);
@@ -2059,8 +2064,9 @@ function renderInfo(item) {
     ${item.isRoute ? `<ol class="courses">${courseNames(item.parts).map((c) => `<li><i style="background:${c.color}"></i>${escapeHtml(c.name)}</li>`).join('')}</ol>` : ''}
     <dl class="stats">${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl>
     ${a ? profileSvg(a, isLift ? '#d4a800' : diff.color === '#111111' ? '#333' : diff.color) : ''}
-    <button class="go">${isLift ? '🚡 乗ってみる' : item.picked ? '⛷ この道をもう一度滑る' : item.isRoute ? '⛷ 頂上から滑る' : '⛷ このコースを滑る'}</button>
-    ${via ? `<button class="go-via">🏔 頂上から麓まで滑る(このコース経由・${formatLength(via.length)})<br>${escapeHtml(via.warning)}</button>` : ''}
+    ${goryu ? `<p class="simulation-note">3D体験用の地図です。現地の開放・運行状況は公式情報でご確認ください。 ${official}</p>` : ''}
+    <button class="go">${isLift ? '🚡 3Dで乗ってみる' : item.picked ? '⛷ 3Dで同じ道を滑る' : item.isRoute ? '⛷ 3Dで頂上から滑る' : '⛷ 3Dでこのコースを滑る'}</button>
+    ${via ? `<button class="go-via">🏔 3Dで頂上から麓まで滑る(このコース経由・${formatLength(via.length)})<br>${escapeHtml(via.warning)}</button>` : ''}
     <p class="note">標高・斜度は国土地理院の標高データ(約10mメッシュ)からの推定値。コース情報は OpenStreetMap。</p>
     <div class="info-progress"><div id="info-progress-bar"></div></div>`;
   info.hidden = false;
@@ -2106,16 +2112,28 @@ async function selectItem(item, source = null, keyboard = false) {
   if (selected === item && !tour) renderInfo(item);
 }
 
-// 経路を画面に収めて地形を読み込ませ、標高プロファイルを計算する (結果は item にキャッシュ)
-async function ensureAnalysis(item) {
-  map.fitBounds(boundsOf([item.coords]), {
-    padding: mapPadding(true),
-    pitch: 35,
-    bearing: map.getBearing(),
-    duration: 650,
-    maxZoom: 15.5,
-  });
-  if (!item.analysis) await analyzeFromData(item);
+// カードを開いてすぐ滑走を押したときは、選択時の標高読み込みを使う。
+const pendingAnalysis = new WeakMap();
+
+function ensureAnalysis(item, focus = true) {
+  if (focus) {
+    map.fitBounds(boundsOf([item.coords]), {
+      padding: mapPadding(true),
+      pitch: 35,
+      bearing: map.getBearing(),
+      duration: 650,
+      maxZoom: 15.5,
+    });
+  }
+  if (item.analysis) return item.analysis;
+  if (!pendingAnalysis.has(item)) {
+    pendingAnalysis.set(item, loadAnalysis(item).finally(() => pendingAnalysis.delete(item)));
+  }
+  return pendingAnalysis.get(item);
+}
+
+async function loadAnalysis(item) {
+  await analyzeFromData(item);
   // 標高データが読めなかったときは、画面の地形から計算する (読み込みが間に合わないことがあるので、数回待ち直す)
   for (let attempt = 0; attempt < 4 && !item.analysis; attempt++) {
     await waitForIdle(attempt === 0 ? 6000 : 5000);
@@ -2239,19 +2257,22 @@ async function startPathTour(item, from = 0, demo = false) {
   tour = { frame: 0, token };
   stopBtn.disabled = false;
   const isLift = item.kind === 'lift';
-  if (selected !== item) {
+  const alreadySelected = selected === item;
+  if (!alreadySelected) {
     selected = item;
+    setHighlight(item.coords, item.connections);
     renderInfo(item);
   }
-  setHighlight(item.coords, item.connections);
   if (isCompactScreen()) setPanel(false);
-  refreshStatus();
-  startup.show(isLift ? '乗車の準備中…' : '滑走の準備中…');
-
-  let analysis = item.analysis || (await ensureAnalysis(item));
-  if (!tour || tour.token !== token) return;
-  startup.show('');
-  if (selected === item) renderInfo(item);
+  let analysis = item.analysis;
+  if (!analysis) {
+    refreshStatus();
+    startup.show(isLift ? '乗車の準備中…' : '滑走の準備中…');
+    analysis = await ensureAnalysis(item, !alreadySelected);
+    if (tour?.token !== token) return;
+    startup.show('');
+    if (selected === item) renderInfo(item);
+  }
   const coords = analysis ? analysis.coords : item.coords;
   if (analysis) readSurface(analysis);
 
@@ -2314,13 +2335,16 @@ async function startPathTour(item, from = 0, demo = false) {
 
   const step = (time) => {
     if (!tour || tour.token !== token) return;
-    const dt = lastTime == null ? 0 : Math.min(0.1, (time - lastTime) / 1000);
+    // クリックが描画の直後に来ると、次のコールバックに渡る時刻が初回の時刻より前の場合がある。
+    const now = Math.max(time, lastTime ?? time);
+    const delta = lastTime == null ? 0 : (now - lastTime) / 1000;
+    const dt = Math.min(0.1, delta);
     if (demo && !tour.paused && lastTime != null) {
-      elapsed += (time - lastTime) / 1000;
+      elapsed += delta;
       const clock = '体験　残り' + Math.max(0, Math.ceil(30 - elapsed)) + '秒';
       if ($('demo-clock').textContent !== clock) $('demo-clock').textContent = clock;
     }
-    lastTime = time;
+    lastTime = now;
     applyHeldKeys(dt);
     if (!tour.paused) {
       const speed = baseSpeed * Number(speedInput.value);
@@ -2388,7 +2412,8 @@ async function startPathTour(item, from = 0, demo = false) {
     }
     tour.frame = requestAnimationFrame(step);
   };
-  tour.frame = requestAnimationFrame(step);
+  // 最初の位置をすぐ適用し、直前の一覧用カメラで地形を描き直すフレームを挟まない。
+  step(performance.now());
 }
 
 // ---------------------------------------------------------------------------

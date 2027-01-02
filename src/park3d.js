@@ -526,14 +526,18 @@ const park3d = (() => {
 
   // 線 coords に沿って滑るときの、出発点からの距離 (m) → 地面から浮く高さ (m)。何も通らなければ null
   function hopAlong(resort, path) {
+    const items = (resort.park?.items || []).filter(({ type }) => type === 'kicker' || RIDEABLE[type]);
+    if (!items.length) return null;
+    // 1m ごとの経路上の点は、どのアイテムでも同じ。
+    const points = Array.from({ length: Math.floor(path.total) + 1 }, (_, d) => path.at(d));
     const jumps = [];
-    for (const item of resort.park?.items || []) {
+    for (const item of items) {
       if (item.type !== 'kicker') continue;
       const k = kickerSize(item.size);
       const { local } = placer(item);
-      let before = local(path.at(0));
-      for (let d = 1; d <= path.total; d++) {
-        const now = local(path.at(d));
+      let before = local(points[0]);
+      for (let d = 1; d < points.length; d++) {
+        const now = local(points[d]);
         if (before[0] < 0 && now[0] >= 0 && Math.abs(now[1]) < k.lipWidth / 2) {
           jumps.push({ k, lip: d - now[0] });
           break;
@@ -542,16 +546,20 @@ const park3d = (() => {
       }
     }
     // 上を通るウェーブなど: 線が近くを通る区間だけ、その場の高さを求める
-    const mounds = (resort.park?.items || []).filter((item) => RIDEABLE[item.type]).flatMap((item) => {
+    const mounds = items.filter((item) => RIDEABLE[item.type]).flatMap((item) => {
       const { height, ss } = RIDEABLE[item.type](item);
       const { local } = placer(item);
       const [near, far] = [ss[0] - 1, ss.at(-1) + 1];
-      const on = [];
-      for (let d = 0; d <= path.total; d++) {
-        const [s, t] = local(path.at(d));
-        if (s > near && s < far && Math.abs(t) < 8) on.push(d);
+      let first = -1;
+      let last;
+      for (let d = 0; d < points.length; d++) {
+        const [s, t] = local(points[d]);
+        if (s > near && s < far && Math.abs(t) < 8) {
+          if (first < 0) first = d;
+          last = d;
+        }
       }
-      return on.length ? [{ from: on[0] - 1, to: on.at(-1) + 1, at: (d) => height(...local(path.at(d))) }] : [];
+      return first < 0 ? [] : [{ from: first - 1, to: last + 1, at: (d) => height(...local(path.at(d))) }];
     });
     if (!jumps.length && !mounds.length) return null;
     return (d) => {
