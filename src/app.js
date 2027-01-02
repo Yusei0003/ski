@@ -2217,9 +2217,19 @@ function waitForIdle(timeoutMs = 6000) {
   });
 }
 
+// 乗車先へ視点を移した直後に、MapLibre が切替前の DEM タイルを参照することがある。
+function terrainTileOutOfRange(error) {
+  return error instanceof RangeError && error.message.startsWith('Out of range source coordinates for DEM data.');
+}
+
 function elevationAt(lngLat, fallback) {
-  const e = map.queryTerrainElevation(lngLat);
-  return e == null || Number.isNaN(e) ? fallback : e;
+  try {
+    const elevation = map.queryTerrainElevation(lngLat);
+    return Number.isFinite(elevation) ? elevation : fallback;
+  } catch (error) {
+    if (!terrainTileOutOfRange(error)) throw error;
+    return fallback;
+  }
 }
 
 // コースは標高の高い方から低い方へ、リフトは低い方から高い方へ進む。from: 全長のどこから始めるか (0〜1。撮影で使う)
@@ -2369,7 +2379,13 @@ async function startPathTour(item, from = 0, demo = false) {
       new maplibregl.LngLat(look.pos[0], look.pos[1]),
       look.alt + air * 0.5,
     );
-    map.jumpTo(opts);
+    try {
+      map.jumpTo(opts);
+    } catch (error) {
+      if (!terrainTileOutOfRange(error)) throw error;
+      // 直前の視点を保ったまま、次のフレームで描画を試す。
+      map.triggerRepaint();
+    }
     tour.frame = requestAnimationFrame(step);
   };
   tour.frame = requestAnimationFrame(step);
