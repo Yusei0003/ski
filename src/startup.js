@@ -71,6 +71,14 @@ const startup = (() => {
       return;
     }
     gl.getExtension('WEBGL_lose_context')?.loseContext();
+    // MapLibre 5.24: 切替でタイルを中止しても、要求側が次の処理に進むまで signal を参照できるようにする。
+    // loadTile が完了時に async 処理の後始末をする。6.1 以降への移行時は削除する。
+    // https://github.com/maplibre/maplibre-gl-js/issues/8004
+    if (maplibregl.getVersion() === '5.24.2') {
+      maplibregl.RasterTileSource.prototype.abortTile = async function (tile) {
+        tile.abortController?.abort();
+      };
+    }
     // 並列で取得し、定義順に実行する。データの追加読込は各機能で扱う。
     startup.ready = Promise.all(scripts.map((name) => new Promise((resolve) => {
       const script = document.createElement('script');
