@@ -13,6 +13,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="3D空中飛行">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="preload" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js" as="script">
+  <script src="src/startup.js?v=2"></script>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css">
   <link rel="stylesheet" href="src/style.css">
 </head>
@@ -276,7 +278,6 @@
     </div>
   </aside>
 
-  <script src="src/startup.js"></script>
   <script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
   <script>startup.loadApp();</script>
 </body>

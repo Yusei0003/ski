@@ -2,12 +2,19 @@
 
 // 地図ライブラリが起動できない場合にも、空の地図だけを残さない。
 const startup = (() => {
-  const box = document.getElementById('boot');
-  const retry = document.getElementById('retry');
-  const message = document.getElementById('boot-message');
+  function requestedResort() {
+    let last;
+    try {
+      last = localStorage.getItem('ski:last-resort');
+    } catch {}
+    const asked = new URLSearchParams(location.search).get('resort');
+    // iPhone のホーム画面から開くときは、追加時の URL より前回見ていたエリアを優先する。
+    return (navigator.standalone && last) || asked || last;
+  }
+
+  let box, retry, message;
   let timer;
   let failed = false;
-  retry.addEventListener('click', () => location.reload());
 
   function show(text, onRetry) {
     if (failed) return;
@@ -22,15 +29,6 @@ const startup = (() => {
     failed = true;
     document.getElementById('panel').hidden = true;
   }
-  show(message.textContent);
-  window.addEventListener('error', (event) => {
-    if (event.target instanceof HTMLScriptElement && event.target.src.includes('maplibre-gl.js')) {
-      unavailable('地図のファイルが届きませんでした。通信環境を確認してください。');
-    } else if (event.message && /WebGL|Failed to initialize|requestedAttributes/i.test(event.message)) {
-      unavailable('3D地図を起動できません。WebGL 2対応のブラウザで、グラフィックアクセラレーションを有効にしてお試しください。');
-    }
-  }, true);
-  // 先に WebGL を確認し、地図が使えない場合は依存する機能を起動しない。
   const scripts = [
     'src/resorts.js',
     'data/lamps.js',
@@ -60,11 +58,37 @@ const startup = (() => {
     'src/buildings.js',
     'src/compare.js',
   ];
+
+  // ニセコは、ルート用のデータとアプリのスクリプトを地図ライブラリーと並行して取得する。
+  // preload は実行せず、WebGL 確認後の読み込みで同じ応答を使う。
+  if (/^https?:$/.test(location.protocol) && requestedResort() === 'niseko') {
+    const preloadScript = (url) => {
+      const link = document.createElement('link');
+      link.rel = 'preload';
+      link.as = 'script';
+      link.href = url;
+      document.head.appendChild(link);
+    };
+    // app.js の readBundle と同じ時間単位の URL にして、取り直しを防ぐ。
+    const hour = Math.floor(Date.now() / 3600000);
+    [`data/niseko.js?h=${hour}`, 'data/niseko-courses.js', 'data/niseko-heights.js', ...scripts].forEach(preloadScript);
+  }
+
   function loadApp() {
-    if (failed || !window.maplibregl) {
-      unavailable('地図ライブラリを読み込めませんでした。通信環境を確認してください。');
+    box = document.getElementById('boot');
+    retry = document.getElementById('retry');
+    message = document.getElementById('boot-message');
+    retry.addEventListener('click', () => location.reload());
+    show(message.textContent);
+    if (!window.maplibregl) {
+      unavailable('地図のファイルが届きませんでした。通信環境を確認してください。');
       return;
     }
+    window.addEventListener('error', (event) => {
+      if (event.message && /WebGL|Failed to initialize|requestedAttributes/i.test(event.message)) {
+        unavailable('3D地図を起動できません。WebGL 2対応のブラウザで、グラフィックアクセラレーションを有効にしてお試しください。');
+      }
+    }, true);
     const gl = document.createElement('canvas').getContext('webgl2');
     if (!gl) {
       unavailable('3D地図を起動できません。WebGL 2対応のブラウザで、グラフィックアクセラレーションを有効にしてお試しください。');
