@@ -10,7 +10,7 @@
 //   3. 圧雪するコースは、実際の幅 (pistes.js) いっぱいに、細かいでこぼこがならされ、横の傾きも少し平らになる。
 //      さらに、コースに沿った上り下りもなめらかにつなぐ。斜面を横切る細いコースでは、地図の線が実際の道から数 m ずれるだけで
 //      高さが何 m も変わり、本当は無い上り下りができるため
-// ジャンプ台 (jumphill3d.js) の下は、台の面から地面が突き出ないよう、季節に関係なく少し低くする。
+// ジャンプ台 (jumphill3d.js) や、斜面を平らに削って建てた建物 (resorts.js の cuts) の下は、地面が突き出ないよう、季節に関係なく低くする。
 // 1 と 2 の強さは、ニセコアンヌプリの積雪の測量図 (防災科学技術研究所 2023) と、地形と積雪の深さの関係
 // (西原・中津川 2013、鳥谷部ほか 2010) に合わせて求め、見て分かるように BOOST 倍にしてある。
 //
@@ -26,7 +26,7 @@ const ground = (() => {
   const DEM_URL = 'https://cyberjapandata.gsi.go.jp/xyz/{kind}/{z}/{x}/{y}.png';
   const WINTER_ZOOM = 13; // これより粗いタイルは、遠くでしか使わず形の差も見えないので、元のまま
   const TREELINE = 1500; // resorts.js に treeline が無いエリアの森林限界 (m)
-  const CUTS = jumphill3d.cuts; // ジャンプ台の下で、標高を下げる所
+  const CUTS = [...jumphill3d.cuts, ...window.RESORTS.flatMap((r) => r.cuts || [])]; // ジャンプ台や建物の下で、標高を下げる (盛る) 所
   const WAIT = 12000; // コースの線をこれ以上は待たない (ミリ秒)
   const AT_ONCE = 16; // 同時に頼むタイルの数。残りは順番を待ち、その間に要らなくなったら計算しない
 
@@ -409,7 +409,7 @@ const ground = (() => {
     function carve(h, z, x, y) {
       if (!h || z < LIDAR_ZOOM) return h;
       let out = h;
-      for (const { at, heading, half, edge, line } of CUTS) {
+      for (const { at, heading, half, edge, line, fill } of CUTS) {
         const size = 2 ** z * N;
         const lat = (at[1] * Math.PI) / 180;
         const cx = ((at[0] + 180) / 360) * size - x * N;
@@ -431,7 +431,7 @@ const ground = (() => {
           while (s > line[k][0]) k++;
           const [[s0, h0], [s1, h1]] = [line[k - 1], line[k]];
           const limit = h0 + ((h1 - h0) * (s - s0)) / (s1 - s0);
-          if (out[i] > limit) out[i] += weight * (limit - out[i]);
+          if (fill ? out[i] < limit : out[i] > limit) out[i] += weight * (limit - out[i]);
         }
       }
       return out;

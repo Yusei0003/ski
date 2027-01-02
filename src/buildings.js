@@ -907,7 +907,7 @@ const buildings3d = (() => {
       let moving = 0; // 動いているものの数
       if (carriers) {
         carriers.group.visible = zoom > LIFT_MIN_ZOOM;
-        if (carriers.group.visible) moving += carriers.update(eye, dt, ride);
+        if (carriers.group.visible) moving += carriers.update(eye, dt, ride, people);
       }
       if (skiers) {
         if (people) moving += skiers.update({ look, eye, exag, height, dt, slow });
@@ -1068,7 +1068,7 @@ const buildings3d = (() => {
     }
     let woods = null; // 木のデータ。夜の照明の影にも使う
     const showForest = async (buildings) => {
-      woods = trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort), ...jumphill3d.clearings(resort)], [...buildings, ...models3d.clearings(resort)]);
+      woods = trees3d.prepare(resort.id, [...(osm?.elements || []), ...park3d.clearings(resort), ...jumphill3d.clearings(resort)], [...buildings, ...models3d.clearings(resort)], resort.larches);
       const prepared = await woods;
       if (my !== token) return;
       snowcover.setWoods(prepared, !!resort.forest);

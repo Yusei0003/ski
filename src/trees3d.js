@@ -12,6 +12,7 @@
 
 const trees3d = (() => {
   const CELL = 1 / 2 ** 22; // 1 マスの幅 (世界の幅を 1 とする)。標高タイル z14 の 1 画素と同じ
+  const LARCH = 16; // マスの値に足す印: カラマツの林
   const CHUNK = 32; // 何マスごとにまとめて描くか
   const REACH = 1100; // 木を立てる範囲 (m)
   const FULL = 0.4; // 範囲のこの割合までは全部の木を、その先は遠いほどまばらに立てる
@@ -57,7 +58,8 @@ const trees3d = (() => {
   }
 
   // マスの値を読み、コース・リフト・建物と重なるマスを空にする
-  async function prepare(id, skiElements, buildings) {
+  // larches: カラマツの林 (resorts.js)
+  async function prepare(id, skiElements, buildings, larches = []) {
     const data = await fetchBundled(id);
     if (!data) return null;
     const { x, y, width, height, levels } = data;
@@ -75,6 +77,20 @@ const trees3d = (() => {
       coords.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](...toCell(p)));
       if (close) ctx.closePath();
     };
+    for (const { area, height: tall } of larches) {
+      ctx.clearRect(0, 0, width, height);
+      ctx.beginPath();
+      trace(area, true);
+      ctx.fill();
+      eachBand((px, offset) => {
+        for (let i = 0; i < px.length; i += 4) {
+          const n = offset + i / 4;
+          if (px[i + 3] < 128) continue;
+          if (tall && !(cells[n] & 7)) cells[n] = levels.indexOf(tall);
+          if (cells[n] & 7 && !(cells[n] & 8)) cells[n] |= LARCH;
+        }
+      });
+    }
     ctx.clearRect(0, 0, width, height);
     ctx.lineCap = ctx.lineJoin = 'round';
     for (const el of skiElements) {
@@ -171,7 +187,7 @@ const trees3d = (() => {
   const BROADLEAVES = [
     { bark: [124, 114, 108], twig: [116, 104, 106], leaf: [60, 84, 44], spread: 1.1, frost: 0.55 }, // ブナ
     { bark: [214, 209, 202], twig: [112, 96, 98], leaf: [80, 100, 50], spread: 0.78, frost: 0.3, bands: true }, // シラカバ
-    { bark: [84, 74, 72], twig: [108, 92, 88], leaf: [74, 93, 51], spread: 0.74, frost: 0.4, cone: true }, // カラマツ
+    { bark: [88, 72, 66], twig: [112, 78, 68], leaf: [74, 93, 51], spread: 0.78, frost: 0.1, cone: true }, // カラマツ。冬の枝先は赤茶色
     { bark: [106, 94, 88], twig: [116, 102, 104], leaf: [66, 88, 44], spread: 1.25, frost: 0.85 }, // ミズナラ
   ];
 
@@ -209,7 +225,7 @@ const trees3d = (() => {
       }
       tips.push(...points.slice(2));
       if (depth >= (winter ? 4 : 3)) return;
-      const twigs = (cone ? [0, 5, 4, 2] : [0, 6, 5, 4])[depth];
+      const twigs = (cone ? [0, 7, 4, 2] : [0, 6, 5, 4])[depth];
       for (let i = 0; i < twigs; i++) {
         const [tx, ty] = points[1 + Math.floor(random() * (points.length - 1))];
         const side = i % 2 ? 1 : -1;
@@ -219,13 +235,13 @@ const trees3d = (() => {
     const lean = (random() - 0.5) * 26;
     const curve = (random() - 0.5) * 24;
     const trunk = (t) => [lean * t + curve * Math.sin(t * Math.PI), -470 * t];
-    const count = cone ? 30 : 18;
+    const count = cone ? 44 : 18;
     const fork = cone ? 0.16 : bands ? 0.34 : 0.27; // いちばん下の枝の高さ
     for (let i = 0; i < count; i++) {
       const t = fork + ((0.98 - fork) * i) / count + random() * 0.02;
       const crown = cone ? 1.1 * (1 - t) - 0.1 : Math.sin(Math.min(1, (t - 0.1) / 0.9) * Math.PI) ** 0.7; // 樹冠の中ほどの枝が長い
       const side = i % 2 ? 1 : -1;
-      limb(...trunk(t), side * (cone ? 1.25 + random() * 0.25 : (0.55 + random() * 0.45) * (1.15 - 0.5 * t)), (26 + 124 * crown * (0.7 + random() * 0.45)) * spread, (cone ? 4 : 7) * (1.15 - 0.75 * t), 1);
+      limb(...trunk(t), side * (cone ? 1.25 + random() * 0.25 : (0.55 + random() * 0.45) * (1.15 - 0.5 * t)), (26 + 124 * crown * (0.7 + random() * 0.45)) * spread, (cone ? 3.4 : 7) * (1.15 - 0.75 * t), 1);
     }
     // 幹は枝の手前。左から日が当たり、右側が暗い
     const stem = Array.from({ length: 15 }, (_, i) => trunk(i / 14));
@@ -480,7 +496,7 @@ const trees3d = (() => {
       x: (cx + data.x + within(spot & 3, 1)) * CELL,
       y: (cy + data.y + within(spot >> 2, 2)) * CELL,
       height: data.levels[v & 7] * (0.8 + 0.4 * rnd(3)),
-      kind: v & 8 ? Math.floor(rnd(4) * KINDS) : KINDS + MIX[Math.floor(rnd(4) * MIX.length)],
+      kind: v & 8 ? Math.floor(rnd(4) * KINDS) : KINDS + (v & LARCH && rnd(8) < 0.9 ? BROADLEAVES.findIndex((b) => b.cone) : MIX[Math.floor(rnd(4) * MIX.length)]),
       range: FULL + (1 - FULL) * rnd(5),
       light: 0.86 + 0.2 * rnd(6),
       random: rnd(7),

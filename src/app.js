@@ -232,7 +232,7 @@ function smoothLine(points) {
 function withCorrections(id, osm) {
   pistes.add(id, osm.elements);
   const resort = window.RESORTS.find((r) => r.id === id) || {};
-  const { closedLifts = {}, renewedLifts = {}, ignoredOutlines = [] } = resort;
+  const { closedLifts = {}, renewedLifts = {}, ignoredOutlines = [], liftEnds = {} } = resort;
   const elements = [...withNewLifts(resort), ...withParkLines(resort)];
   for (const el of withOfficialNames(resort, osm.elements.map(withCleanNames))) {
     const tags = el.tags || {};
@@ -242,15 +242,25 @@ function withCorrections(id, osm) {
       continue;
     }
     if (closedLifts[el.id] || tags.disused === 'yes' || tags.abandoned === 'yes') continue;
+    const lift = liftEnds[el.id] ? { ...el, geometry: withEnds(el.geometry, liftEnds[el.id]) } : el;
     const renewed = renewedLifts[el.id];
     if (!renewed) {
-      elements.push(el);
+      elements.push(lift);
       continue;
     }
     const merged = Object.entries({ ...tags, ...renewed }).filter(([, value]) => value !== null);
-    elements.push({ ...el, tags: Object.fromEntries(merged) });
+    elements.push({ ...lift, tags: Object.fromEntries(merged) });
   }
   return { ...osm, elements: withNight(resort, withCourseFixes(id, withSplits(resort, elements))) };
+}
+
+// 線の両端を、そのままの向きに [始まり側, 終わり側] m だけ延ばす
+function withEnds(geometry, [start, end]) {
+  const beyond = (p, q, m) => {
+    const k = m / distance([q.lon, q.lat], [p.lon, p.lat]);
+    return { lat: p.lat + (p.lat - q.lat) * k, lon: p.lon + (p.lon - q.lon) * k };
+  };
+  return [beyond(geometry[0], geometry[1], start), ...geometry, beyond(geometry.at(-1), geometry.at(-2), end)];
 }
 
 // ナイターのコースに印を付ける。OSM の lit は古いことがあるので使わず、resorts.js の night に書いたものだけにする
@@ -2340,7 +2350,8 @@ async function startPathTour(item, from = 0, demo = false) {
       alt: lerp(look?.alt, lookAlt),
     };
     // 地形にめり込まないようにする
-    cam.alt = Math.max(cam.alt, ground(cam.pos, groundHere) + (isPark ? 1.5 : 3) * Number(exagInput.value));
+    const lowest = isPark ? 1.5 : isLift && cameraMode === 'pov' && buildings3d.cableAt(coords, pos)?.indoor ? 0.8 : 3; // 建物の中の乗り場は、床のすぐ上
+    cam.alt = Math.max(cam.alt, ground(cam.pos, groundHere) + lowest * Number(exagInput.value));
     // カメラはなめらかに追いかける分だけ遅れているので、キッカーの高さもその地点に合わせる
     const air = hop && cameraMode === 'pov' ? hop(d - (tour.paused ? 0 : (baseSpeed * Number(speedInput.value)) / 4)) : 0;
 
@@ -2652,12 +2663,13 @@ function cameraFor(mode, { pos, heading, groundHere, isLift, eyeHeight, cable, a
   const tilt = freeLook.tilt;
   const rope = mode === 'pov' && cable?.(pos);
   if (rope) {
-    // リフトの一人称: 右側のワイヤーの下に座り、ワイヤーに沿って進む
+    // リフトの一人称: 右側 (half が負なら左側) のワイヤーの下に座り、ワイヤーに沿って進む
     const lookDist = Math.max(20, 120 * freeLook.distScale);
     const straight = freeLook.yaw === 0;
     const lookCenter = straight ? ahead(lookDist) : destination(pos, heading + freeLook.yaw, lookDist);
-    const seatAlt = rope.alt - SEAT_DROP;
-    const lookAlt = straight ? cable(lookCenter).alt - SEAT_DROP - 2 : ground(lookCenter, groundHere) + 6;
+    const drop = rope.seat ?? SEAT_DROP;
+    const seatAlt = rope.alt - drop;
+    const lookAlt = straight ? cable(lookCenter).alt - drop - 2 : ground(lookCenter, groundHere) + 6;
     return tiltView({
       camPos: destination(pos, heading + 90, rope.half),
       camAlt: seatAlt + (freeLook.heightScale - 1) * 12 * exag,

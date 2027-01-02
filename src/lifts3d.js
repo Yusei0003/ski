@@ -95,7 +95,8 @@ const lifts3d = (() => {
         spans.push({ from: points.length, n });
         for (let j = 0; j <= n; j++) points.push([a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n]);
       }
-      lifts.push({ tags: el.tags, name: el.tags.name || '', first: el.geometry[0], last: el.geometry.at(-1), k, look, towers, spans });
+      const shape = window.SKI_LIFT_SHAPES?.[look.shape]; // 1 本だけ特別に作り込んだ、支柱といすの形
+      lifts.push({ tags: el.tags, name: el.tags.name || '', first: el.geometry[0], last: el.geometry.at(-1), k, look, shape, towers, spans });
     }
     const hs = await elevations(points);
     return lifts
@@ -105,25 +106,30 @@ const lifts3d = (() => {
 
   // 支柱ごとのワイヤーの高さ (標高, 起伏の強調込み) を決める
   function cableHeights(lift, lengths, exag) {
-    const { k, spans } = lift;
+    const { k, spans, look } = lift;
     const last = spans.length;
     const ground = [spans[0][0], ...spans.map((s) => s.at(-1))].map((h) => h * exag);
+    const platform = look.platform ?? k.station;
+    const inner = look.indoor ? 1 : 0; // 両端の区間が、乗り場の建物の中か
+    if (inner) [ground[1], ground[last - 1]] = [ground[0], ground[last]]; // 建物の床は平ら
+    const isEnd = (i) => i <= inner || i >= last - inner;
     const total = lengths.reduce((a, b) => a + b, 0);
     let along = 0;
     const height = ground.map((_, i) => {
       if (i > 0) along += lengths[i - 1];
-      const toEnd = Math.min(along, total - along);
-      return i === 0 || i === last ? k.station : Math.min(k.height, k.station + 1 + toEnd * 0.12); // 乗り場の近くは低い
+      const toEnd = Math.min(along - (inner && lengths[0]), total - along - (inner && lengths.at(-1)));
+      return isEnd(i) ? platform : Math.min(k.height, platform + 1 + toEnd * 0.12); // 乗り場の近くは低い
     });
-    const limit = ground.map((_, i) => (i === 0 || i === last ? k.station + 3 : k.max));
+    const limit = ground.map((_, i) => (isEnd(i) ? platform + (inner ? 0.1 : 3) : k.max));
     for (let pass = 0; pass < 60; pass++) {
       let worst = 0;
       spans.forEach((s, i) => {
+        if (i < inner || i >= last - inner) return;
         const n = s.length - 1;
         const sag = lengths[i] * k.sag;
         for (let j = 1; j < n; j++) {
           const t = j / n;
-          const edge = Math.min(1, (Math.min(i === 0 ? t : 1, i === last - 1 ? 1 - t : 1) * lengths[i]) / 40);
+          const edge = Math.min(1, (Math.min(i === inner ? t : 1, i === last - 1 - inner ? 1 - t : 1) * lengths[i]) / 40);
           const clear = k.clear * (0.4 + 0.6 * edge); // 乗り場のすぐ前は低くてよい
           const y = (ground[i] + height[i]) * (1 - t) + (ground[i + 1] + height[i + 1]) * t - 4 * sag * t * (1 - t);
           const lack = s[j] * exag + clear - y;
@@ -300,11 +306,12 @@ const lifts3d = (() => {
     }
   }
 
-  // いすが回る道のり。上りは進む向きの右側 (乗車中のカメラと同じ側)、折り返しは半円。
-  // loop = 点 { x, y, z, s (乗り場からの距離) } の並び, upLength = 上りの長さ
-  function loopOf(rails, uphill) {
-    const up = uphill ? rails[1] : [...rails[-1]].reverse();
-    const down = uphill ? [...rails[-1]].reverse() : rails[1];
+  // いすが回る道のり。上りは進む向きの右側 (乗車中のカメラと同じ側。left なら左側)、折り返しは半円。
+  // loop = 点 { x, y, z, s (乗り場からの距離), indoor (乗り場の建物の中か) } の並び, upLength = 上りの長さ
+  function loopOf(rails, uphill, { left, indoor } = {}) {
+    const [a, b] = left ? [-1, 1] : [1, -1];
+    const up = uphill ? rails[a] : [...rails[b]].reverse();
+    const down = uphill ? [...rails[b]].reverse() : rails[a];
     const turn = (from, to, before) => {
       const c = [0, 1, 2].map((i) => (from[i] + to[i]) / 2);
       const r = Math.hypot(from[0] - c[0], from[2] - c[2]);
@@ -319,7 +326,8 @@ const lifts3d = (() => {
     let s = 0;
     const loop = points.map(([x, y, z], i) => {
       if (i) s += Math.hypot(x - points[i - 1][0], y - points[i - 1][1], z - points[i - 1][2]);
-      return { x, y, z, s };
+      const near = Math.min(i, Math.abs(i - (up.length + 3)) - 3, points.length - 8 - i); // 折り返しの滑車まで、何点離れているか
+      return { x, y, z, s, indoor: !!indoor && near <= SPAN_SEGMENTS + 1 };
     });
     return { loop, upLength: loop[up.length - 1].s };
   }
@@ -373,9 +381,9 @@ const lifts3d = (() => {
   // 近くの支柱の細かい形。towers は { type (形の種類), x, y, z, f: 向き, half, pitch: ワイヤーの傾き }
   function createDetails(THREE, towers, types, material) {
     const group = new THREE.Group();
-    const meshes = types.map(({ k, steel, dark }, i) => {
+    const meshes = types.map(({ k, steel, dark, shape }, i) => {
       const count = towers.filter((t) => t.type === i).length;
-      const { head, train } = towerParts(THREE, k, steel, dark);
+      const { head, train } = shape ? shape.towerParts(THREE, k) : towerParts(THREE, k, steel, dark);
       const made = [[head, count], [train, count * 2]].map(([buf, n]) => {
         const mesh = new THREE.InstancedMesh(toGeometry(THREE, buf), material, n);
         mesh.frustumCulled = false;
@@ -425,7 +433,7 @@ const lifts3d = (() => {
     const detailTypes = new Map(); // 種類と色 → { k, steel, dark }
 
     for (const lift of lifts) {
-      const { k, look } = lift;
+      const { k, look, shape } = lift;
       const kind = Object.keys(KINDS).find((name) => KINDS[name] === k);
       const steel = color(look.tower || PLAIN.tower);
       const housing = color(look.station || PLAIN.station);
@@ -457,8 +465,8 @@ const lifts3d = (() => {
         const d = half * side + rope;
         return [pts[i][0] + facing[i][1] * d, y, -(pts[i][1] - facing[i][0] * d)];
       };
-      const typeKey = `${kind}${steel.getHexString()}`;
-      if (!detailTypes.has(typeKey)) detailTypes.set(typeKey, { k, steel, dark, index: detailTypes.size });
+      const typeKey = `${kind}${steel.getHexString()}${look.shape || ''}`;
+      if (!detailTypes.has(typeKey)) detailTypes.set(typeKey, { k, steel, dark, shape, index: detailTypes.size });
 
       for (let i = 0; i < n; i++) {
         const [e, nn] = pts[i];
@@ -469,9 +477,19 @@ const lifts3d = (() => {
           station(i, i === 0 ? 1 : -1);
           continue;
         }
+        if (look.indoor && (i === 1 || i === n - 2)) continue; // 建物の出入り口。滑車の台は建物と一緒に作ってある
         const armY = cable + 0.55;
         // 中心から前へ a、右へ b (m) の点
         const spot = (a, b, y) => [e + f[0] * a + f[1] * b, y, -(nn + f[1] * a - f[0] * b)];
+        // ワイヤーを支える滑車の列の傾き。前後のワイヤーにそろえる
+        const pitch = Math.atan2((cable - ground[i - 1] - height[i - 1]) / lengths[i - 1] + (ground[i + 1] + height[i + 1] - cable) / lengths[i], 2);
+        if (shape) {
+          shape.tower(THREE, solid, { spot, f, ground: ground[i], foot, cable, half, winter, index: i - (look.indoor ? 1 : 0) });
+          pushLine(poles, [e, ground[i], -nn], [e, cable, -nn], 0.7);
+          pushLine(poles, beside(i, -1, cable), beside(i, 1, cable), 0.3);
+          details.push({ type: detailTypes.get(typeKey).index, x: e, y: cable, z: -nn, f, half, pitch });
+          continue;
+        }
         if (k === KINDS.cable_car || look.towerShape === 'lattice') {
           // 鉄塔: 4本の脚と、筋交い
           const [wide, narrow] = k === KINDS.cable_car ? [4.5, 1.2] : [1.5, 0.45];
@@ -504,8 +522,7 @@ const lifts3d = (() => {
         const reach = k.gauge + 0.8 + (k.ropes || 0) * 2;
         pushBox(solid, [e, armY + 0.2, -nn], f, 0.5, reach, 0.45, steel, winter ? snow : steel); // 腕
         pushLine(poles, beside(i, -1.1, armY + 0.2), beside(i, 1.1, armY + 0.2), 0.2);
-        // ワイヤーを支える滑車の列。前後のワイヤーの傾きにそろえる
-        const pitch = Math.atan2((cable - ground[i - 1] - height[i - 1]) / lengths[i - 1] + (ground[i + 1] + height[i + 1] - cable) / lengths[i], 2);
+        // ワイヤーを支える滑車の列
         const arm = k.max > 30 ? 2.2 : 1.5;
         for (const side of [-1, 1]) {
           for (const rope of ropes) {
@@ -527,7 +544,9 @@ const lifts3d = (() => {
         const spot = (a, b) => [e + f[0] * a + f[1] * b, -(nn + f[1] * a - f[0] * b)];
         const up = ([x, z], y) => [x, y, z];
         const wide = half + (k.ropes || 0);
-        if (look.housed) {
+        if (look.indoor) {
+          // 滑車も建物と一緒に作ってある
+        } else if (look.housed) {
           // 乗り場は、建物として別に作ってある (src/models)。中の滑車だけ描く
           const wheel = Array.from({ length: 12 }, (_, j) => spot(Math.cos((j / 12) * Math.PI * 2) * half, Math.sin((j / 12) * Math.PI * 2) * half));
           pushLayers(solid, [{ y: cable - 0.15, points: wheel, color: dark }, { y: cable + 0.15, points: wheel, color: dark }], steel);
@@ -605,11 +624,22 @@ const lifts3d = (() => {
           const at = along(0);
           for (let j = i === 0 ? 0 : 1; j <= SPAN_SEGMENTS; j++) rails[side].push(at(j / SPAN_SEGMENTS));
         }
+        // 支柱から支柱へ張った、電話や信号の線
+        if (shape && i > 0 && i < n - 2) {
+          for (const { side, up, slack, size } of shape.cords) {
+            const [a, b] = [beside(i, 0, 0, side), beside(i + 1, 0, 0, side)];
+            const [ya, yb] = [i, i + 1].map((m) => ground[m] + height[m] + (m === 1 || m === n - 2 ? 0.4 : up)); // 建物の口では低い
+            const at = (t) => [a[0] * (1 - t) + b[0] * t, ya * (1 - t) + yb * t - 4 * lengths[i] * slack * t * (1 - t), a[2] * (1 - t) + b[2] * t];
+            for (let j = 0; j < SPAN_SEGMENTS; j++) pushLine(wires, at(j / SPAN_SEGMENTS), at((j + 1) / SPAN_SEGMENTS), size);
+          }
+        }
       }
       profiles.push({
         key: keyOf([lift.first.lon, lift.first.lat], [lift.last.lon, lift.last.lat]),
         line,
-        half,
+        half: look.left ? -half : half,
+        seat: look.seatDrop,
+        indoor: !!look.indoor,
         project,
         height,
         max: k.max,
@@ -618,7 +648,8 @@ const lifts3d = (() => {
         kind,
         look,
         express,
-        ...loopOf(rails, ground[n - 1] >= ground[0]),
+        shape,
+        ...loopOf(rails, ground[n - 1] >= ground[0], look),
       });
     }
 
@@ -627,6 +658,7 @@ const lifts3d = (() => {
     const material = night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
     const near = createDetails(THREE, details, [...detailTypes.values()], material);
     group.add(new THREE.Mesh(toGeometry(THREE, solid), material), ...lines, near.group);
+    for (const { shape } of lifts) if (shape) group.add(shape.signs(THREE)); // 支柱の番号の札
     return { group, lines, profiles, update: near.update };
   }
 
@@ -652,7 +684,7 @@ const lifts3d = (() => {
         alt = ah + (bh - ah) * t;
       }
     }
-    return { alt, half: prof.half };
+    return { alt, half: prof.half, seat: prof.seat, indoor: prof.indoor };
   }
 
   return { prepare, build, cableAt, keyOf, seatsOf, pushBox, pushPole, pushQuad, pushTube };

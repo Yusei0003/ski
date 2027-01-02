@@ -20,14 +20,30 @@ const models3d = (() => {
   const listOf = (resort) => window.SKI_MODELS?.[resort?.id] || [];
   const textures = new Map(); // 名前 → { map, glow, size }。作るのに時間がかかるので、エリアを替えても捨てない
 
+  const loading = new Map(); // エリア ID → 読み込み (読んでいる途中で同じエリアに戻っても、終わるまで待てるように覚えておく)
   function load(resort) {
-    if (!resort.models || window.SKI_MODELS?.[resort.id]) return Promise.resolve();
-    return new Promise((resolve) => {
-      const script = document.createElement('script');
-      script.src = `src/models/${resort.id}.js`;
-      script.onload = script.onerror = () => resolve();
-      document.head.appendChild(script);
-    });
+    if (!loading.has(resort.id)) loading.set(resort.id, resort.models ? read(resort) : Promise.resolve());
+    return loading.get(resort.id);
+  }
+  function read(resort) {
+    // models: true なら <エリアID>.js だけ。名前の並びなら、その順に読む
+    const files = resort.models === true ? [resort.id] : resort.models;
+    return Promise.all(
+      files.map(
+        (name) =>
+          new Promise((resolve) => {
+            const script = document.createElement('script');
+            script.async = false;
+            script.src = `src/models/${name}.js`;
+            script.onload = () => resolve();
+            script.onerror = () => {
+              loading.delete(resort.id); // 次にこのエリアを開いたとき、もう一度読む
+              resolve();
+            };
+            document.head.appendChild(script);
+          }),
+      ),
+    );
   }
 
   // [u, v] → 原点からの [東, 北] (m)

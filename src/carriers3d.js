@@ -6,6 +6,7 @@
 //   形と色 … resorts.js の liftLooks (公式サイトの写真で確かめたもの)。書いていないリフトは、よくある形と地味な色
 //   速さ   … 所要時間 (aerialway:duration) があればそこから、無ければ種類ごとの標準
 //   間隔   … データに無いので、種類ごとの標準。景色が見やすいように、数は実際の半分ほどにしている (THIN)
+//   特別なリフト … liftLooks に shape があるものは、形・番号・乗っている人を SKI_LIFT_SHAPES (src/models) から受け取る。建物の中の乗り場では、ゆっくり動く
 // 「乗ってみる」の間は、乗っているリフトのいすを、カメラと同じ速さで動かす。
 // 近くのリフトだけを、同じ形をまとめて描く (InstancedMesh)。遠いものは、角の少ない形に替える。描画は buildings.js が受け持つ。
 // ---------------------------------------------------------------------------
@@ -75,7 +76,7 @@ const carriers3d = (() => {
   };
   const ROPES = 1.6; // 2 本のワイヤーの、中心からの距離 (lifts3d.js の funitel と同じ)
 
-  // 1 台分の形。fine: 近くで見る細かい形か。{ solid, glass } (glass は透ける窓。遠くの形には無い)
+  // 1 台分の形。fine: 近くで見る細かい形か。{ solid, glass, label } (glass は透ける窓、label は絵の付いた面。遠くの形には無い)
   function shapeOf(THREE, type, fine) {
     const solid = { pos: [], nor: [], col: [] };
     const glass = { pos: [], nor: [], col: [] };
@@ -86,8 +87,10 @@ const carriers3d = (() => {
       for (let i = 1; i < points.length; i++) lifts3d.pushTube(solid, points[i - 1], points[i], r, c, sides);
     };
     const snow = color('#f6f9fc');
+    let label = null;
 
-    if (type.kind === 't_bar') {
+    if (type.kind === 'special') label = window.SKI_LIFT_SHAPES[type.shape].chair(THREE, { type, fine, solid, glass, box, rod });
+    else if (type.kind === 't_bar') {
       rod([[-0.5, -2.6, 0], [0, -0.1, 0]], 0.03, color('#6d767e'));
       box(-0.5, -2.6, 0, 0.07, 1.3, 0.07, color('#2f353b'));
     } else if (type.kind === 'chair') chair();
@@ -268,7 +271,7 @@ const carriers3d = (() => {
       geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
       return geo;
     };
-    return { solid: toGeometry(solid), glass: toGeometry(glass) };
+    return { solid: toGeometry(solid), glass: toGeometry(glass), label };
   }
 
   // ------------------------------------------------------------------ 動き
@@ -289,11 +292,42 @@ const carriers3d = (() => {
   }
 
   // 速さ (m/秒) と間隔 (m)
-  function paceOf({ tags, kind, upLength, express }) {
+  function paceOf({ tags, kind, look, upLength, express }) {
+    if (look.pace) return { speed: look.pace[0], gap: look.pace[1] };
     const minutes = parseFloat(tags['aerialway:duration']);
     const measured = minutes > 0 ? upLength / (minutes * 60) : null;
     const [speed, gap] = { cable_car: [7, null], funitel: [5, 90], gondola: [5, 62], t_bar: [2.5, 14] }[kind] || (express ? [4.5, 27] : [2.2, 13]);
     return { speed: measured ? Math.min(7, Math.max(1.5, measured)) : speed, gap };
+  }
+
+  // 道のりの点に、いすが着くまでの時間 t (外での速さなら 1m を 1 とする) を付ける。建物の中の乗り場では、ゆっくり動く
+  function paced(loop) {
+    const SLOW = 4; // 乗り場での、時間のかかり方 (倍)
+    let [t, inside] = [0, loop[0].indoor ? 1e3 : 0];
+    return loop.map((p, i) => {
+      if (i) {
+        const ds = p.s - loop[i - 1].s;
+        inside = p.indoor && loop[i - 1].indoor ? inside + ds : 0;
+        // 出口へ向かって、また速くなる
+        let left = 0;
+        for (let j = i; j < loop.length && loop[j].indoor && left < 12; j++) left = loop[j].s - p.s;
+        if (i > loop.length - 9) left = 12;
+        t += ds * (inside ? 1 + (SLOW - 1) * Math.min(1, inside / 12, (left + ds) / 12) : 1);
+      }
+      return { ...p, t };
+    });
+  }
+
+  // 乗っている自分のいす用。地図はカメラのすぐ前 (2m ほど) を描かないので、いつも一番手前に描いて、消えないようにする
+  function upClose(material) {
+    const m = material.clone();
+    m.customProgramCacheKey = () => `close-${material.customProgramCacheKey()}`;
+    m.onBeforeCompile = (s, renderer) => {
+      material.onBeforeCompile(s, renderer);
+      s.vertexShader = s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        gl_Position.z = -0.99 * gl_Position.w - 0.0005 * (gl_Position.w - gl_Position.z);`);
+    };
+    return m;
   }
 
   // profiles: lifts3d.build の結果の profiles
@@ -303,17 +337,20 @@ const carriers3d = (() => {
     const clear = night3d.withLamps(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.62, depthWrite: false }));
     const meshes = new Map(); // 形の種類 → { mesh, glass } (glass は同じ場所に描く窓)
     const lifts = profiles.map((p, i) => {
-      const types = typesOf(p, winter);
+      const types = p.shape ? p.shape.types.map((type) => ({ kind: 'special', shape: p.look.shape, ...type })) : typesOf(p, winter);
       const { speed, gap } = paceOf(p);
-      const total = p.loop.at(-1).s;
+      const loop = paced(p.loop);
+      const total = loop.at(-1).t;
       const count = gap ? Math.max(2, Math.round(total / (gap * THIN))) : 2; // ロープウェイは 2 台
-      const xs = p.loop.map((q) => q.x);
-      const zs = p.loop.map((q) => q.z);
+      const xs = loop.map((q) => q.x);
+      const zs = loop.map((q) => q.z);
       return {
         key: p.key,
         types: types.map((type) => ({ type, id: JSON.stringify(type) })),
-        loop: p.loop,
+        shape: p.shape,
+        loop,
         upLength: p.upLength,
+        seat: p.seat,
         speed,
         total,
         count,
@@ -329,19 +366,23 @@ const carriers3d = (() => {
         const shape = shapeOf(THREE, type, fine);
         const room = lifts.reduce((n, l) => n + (l.types.some((t) => t.id === id) ? l.count : 0), 0);
         const mesh = new THREE.InstancedMesh(shape.solid, material, Math.min(LIMIT, room));
-        const glass = shape.glass && new THREE.InstancedMesh(shape.glass, clear, 1);
-        if (glass) glass.instanceMatrix = mesh.instanceMatrix;
-        for (const m of [mesh, glass]) {
-          if (!m) continue;
+        // 同じ場所に描く、窓と、絵の付いた面 (番号 number は 1 台ずつ違う)
+        const number = shape.label && new THREE.InstancedBufferAttribute(new Float32Array(Math.min(LIMIT, room)), 1);
+        if (number) shape.label.geometry.setAttribute('number', number);
+        const more = [shape.glass && new THREE.InstancedMesh(shape.glass, clear, 1), shape.label && new THREE.InstancedMesh(shape.label.geometry, shape.label.material, 1)].filter(Boolean);
+        for (const m of more) m.instanceMatrix = mesh.instanceMatrix;
+        const all = [mesh, ...more];
+        if (type.state === 'own') for (const m of all) m.material = upClose(m.material);
+        for (const m of all) {
           m.frustumCulled = false;
           group.add(m);
         }
-        meshes.set(key, { mesh, glass, room: Math.min(LIMIT, room), n: 0 });
+        meshes.set(key, { mesh, all, number, room: Math.min(LIMIT, room), n: 0 });
       }
       return meshes.get(key);
     }
 
-    // 上りのワイヤーの上で (x, z) に一番近い所の、乗り場からの距離
+    // 上りのワイヤーの上で (x, z) に一番近い所の、乗り場からの道のり (t)
     function alongUp(lift, x, z) {
       let [best, along] = [Infinity, 0];
       for (let i = 1; i < lift.loop.length; i++) {
@@ -350,13 +391,13 @@ const carriers3d = (() => {
         const [dx, dz] = [b.x - a.x, b.z - a.z];
         const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
         const d = (x - a.x - dx * t) ** 2 + (z - a.z - dz * t) ** 2;
-        if (d < best) [best, along] = [d, a.s + (b.s - a.s) * t];
+        if (d < best) [best, along] = [d, a.t + (b.t - a.t) * t];
       }
       return along;
     }
 
-    // eye: カメラの位置 / dt: 前の描画からの秒数 / ride: 乗っているリフト { key, x, z, inside } か null
-    function update(eye, dt, ride) {
+    // eye: カメラの位置 / dt: 前の描画からの秒数 / ride: 乗っているリフト { key, x, z, inside } か null / people: 人を出すか
+    function update(eye, dt, ride, people) {
       for (const entry of meshes.values()) entry.n = 0;
       let drawn = 0;
       for (const lift of lifts) {
@@ -374,18 +415,27 @@ const carriers3d = (() => {
         for (let i = 0; i < lift.count; i++) {
           const s = lift.phase + (first + i) * lift.gap;
           if (s >= total) break;
-          while (loop[j].s < s) j++;
-          if (riding && ride.inside && first + i === 0) continue; // 自分のいすは視界をふさぐので出さない
+          while (loop[j].t < s) j++;
+          const own = riding && ride.inside && first + i === 0;
+          if (own && !lift.shape) continue; // 自分のいすは視界をふさぐので出さない
           const [a, b] = [loop[j - 1], loop[j]];
-          const t = (s - a.s) / (b.s - a.s || 1);
-          const x = a.x + (b.x - a.x) * t;
-          const y = a.y + (b.y - a.y) * t;
-          const z = a.z + (b.z - a.z) * t;
+          const t = (s - a.t) / (b.t - a.t || 1);
+          let x = a.x + (b.x - a.x) * t;
+          let y = a.y + (b.y - a.y) * t;
+          let z = a.z + (b.z - a.z) * t;
+          if (own) {
+            // カメラは少し遅れてついてくるので、自分のいすはカメラに合わせる
+            const drop = lift.seat;
+            if (Math.hypot(x - eye.x, z - eye.z) > 12 || Math.abs(y - drop - eye.y) > 3) continue;
+            [x, y, z] = [eye.x, eye.y + drop, eye.z];
+          }
           const d = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2;
           if (d > REACH * REACH) continue;
           const number = (first + i + lift.count) % lift.count; // 何台目か (色違いの並び)
-          const entry = meshFor(lift.types[number % lift.types.length], d < NEAR * NEAR);
+          const type = lift.shape ? lift.shape.pick({ number, up: a.s < lift.upLength, own, people }) : number % lift.types.length;
+          const entry = meshFor(lift.types[type], d < NEAR * NEAR);
           if (entry.n >= entry.room) continue;
+          if (entry.number) entry.number.array[entry.n] = number * THIN + 1;
           const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
           const [fx, fz] = [(b.x - a.x) / len, (b.z - a.z) / len];
           entry.mesh.instanceMatrix.array.set([fx, 0, fz, 0, 0, 1, 0, 0, -fz, 0, fx, 0, x, y, z, 1], entry.n * 16);
@@ -393,9 +443,8 @@ const carriers3d = (() => {
           drawn++;
         }
       }
-      for (const { mesh, glass, n } of meshes.values()) {
-        for (const m of [mesh, glass]) {
-          if (!m) continue;
+      for (const { mesh, all, number, n } of meshes.values()) {
+        for (const m of all) {
           m.count = n;
           m.visible = n > 0;
         }
@@ -403,15 +452,16 @@ const carriers3d = (() => {
         mesh.instanceMatrix.clearUpdateRanges();
         mesh.instanceMatrix.addUpdateRange(0, n * 16);
         mesh.instanceMatrix.needsUpdate = true;
+        if (number) number.needsUpdate = true;
       }
       return drawn;
     }
 
     function dispose() {
-      for (const { mesh, glass } of meshes.values()) {
-        for (const m of [mesh, glass]) {
-          m?.geometry.dispose();
-          m?.dispose();
+      for (const { all } of meshes.values()) {
+        for (const m of all) {
+          m.geometry.dispose();
+          m.dispose();
         }
       }
       material.dispose();
